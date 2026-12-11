@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/transport",
+    "crates/evidence",
+    "apps/api",
+    "apps/runner",
+    "apps/cli",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# No external crate versions are pinned here until the W01 Rust toolchain
+# compatibility spike is executed (see docs/VerifyStack_SDE_v2.0.md Section 4 & 19.2).
+[workspace.dependencies]
+vs-core = { path = "crates/core" }
+vs-transport = { path = "crates/transport" }
+vs-evidence = { path = "crates/evidence" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"

@@ -1,0 +1,45 @@
+# VerifyStack .gitignore
+
+# Rust / Cargo
+/target/
+**/*.rs.bk
+*.pdb
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+demo-api/node_modules/
+*.tsbuildinfo
+
+# Environment and local secrets
+.env
+.env.*
+!.env.example
+
+# OpenTofu / Terraform
+**/.terraform/
+**/.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+!infra/aws/environments/*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Databases and local runtime artifacts
+*.db
+*.sqlite
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

@@ -1,0 +1,40 @@
+# VerifyStack
+
+**VerifyStack** is a continuous application authorization guarantee verification platform that turns explicit cross-tenant authorization contracts into deterministic, context-validated, release-bound verification evidence.
+
+> **Project status:** Phase 0 (`W01.1` repository foundation). The specification is defined in [docs/VerifyStack_SDE_v2.0.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/VerifyStack_SDE_v2.0.md). The verification engine, database migrations, synthetic fixture, frontend, CI pipelines, and AWS infrastructure are **not yet implemented**.
+
+## Architecture Overview
+
+VerifyStack separates the **control plane**, **execution plane**, **domain core**, and **client interfaces**:
+
+- `crates/core` (`vs-core`) — Deterministic rule validation, plan compilation, observation validation, verdict evaluation, and typed reason codes. Zero HTTP, SQL, AWS SDK, or UI dependencies.
+- `crates/transport` (`vs-transport`) — Safe HTTP probe transport, approved-target policy, bounded response inspection, and credential/context adapter boundaries.
+- `crates/evidence` (`vs-evidence`) — RFC 8785 canonical JSON representation, SHA-256 digesting, redacted export, and pilot KMS signing interface.
+- `apps/api` (`vs-api`) — Axum control plane API (auth, authorization, queue/leases, verdict recomputation, PostgreSQL persistence).
+- `apps/runner` (`vs-runner`) — Execution plane worker polling internal job APIs and executing bounded probes. **No direct database access.**
+- `apps/cli` (`vs-cli`, binary `verifystack`) — Local verification CLI, hosted run trigger/poll, and evidence verification.
+- `frontend/` — React (JavaScript/JSX) + Vite web dashboard.
+- `demo-api/`, `fixtures/`, `rules/` — Controlled synthetic A/B staging fixtures and `tenant_isolation_get` rules.
+- `contracts/`, `database/migrations/`, `tests/`, `infra/aws/`, `scripts/` — API/JSON contracts, PostgreSQL 17 migrations, verification suites, OpenTofu AWS IaC, and developer tooling.
+
+## Scope & Product Boundaries
+
+VerifyStack v2.0 MVP targets **authorized synthetic staging environments only**, **HTTP `GET` only**, and a single rule kind (`tenant_isolation_get`). It does not perform production scanning, mutation testing, arbitrary URL discovery, credential guessing, or AI-based verdicts. All non-`PASS` outcomes (`FAIL`, `INCONCLUSIVE`, `ERROR`) block release promotion.
+
+## Documentation
+
+- Authoritative Specification: [docs/VerifyStack_SDE_v2.0.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/VerifyStack_SDE_v2.0.md)
+- Agent & Engineering Constraints: [AGENTS.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/AGENTS.md)
+- Architecture: [docs/ARCHITECTURE.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/ARCHITECTURE.md)
+- Development Setup: [docs/DEVELOPMENT.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/DEVELOPMENT.md)
+- Implementation Plan (`W01`–`W11`, `F01`–`F98`, `T01`–`T48`): [docs/IMPLEMENTATION_PLAN.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/IMPLEMENTATION_PLAN.md)
+- Threat Model: [docs/THREAT_MODEL.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/THREAT_MODEL.md)
+- Decision Log & Unresolved Questions: [docs/DECISION_LOG.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/DECISION_LOG.md)
+- Implementation Progress: [docs/PROGRESS.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/PROGRESS.md)
+- Contributing: [CONTRIBUTING.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/CONTRIBUTING.md)
+- Security Policy: [SECURITY.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/SECURITY.md)
+
+## Licensing
+
+License selection is **pending founder approval** (see [docs/DECISION_LOG.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/DECISION_LOG.md) and SDE Section 19.2). No software license has been applied yet.

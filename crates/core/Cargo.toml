@@ -1,0 +1,12 @@
+[package]
+name = "vs-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Architectural boundary (SDE Section 4):
+# vs-core MUST NOT depend on Axum, SQLx, AWS SDK, Reqwest, or frontend crates.
+[dependencies]

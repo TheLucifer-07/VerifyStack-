@@ -1,0 +1,15 @@
+[package]
+name = "vs-api"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Control plane boundary (SDE Section 3.2 & Section 4):
+# Hosts public REST API, internal job API, authorization, scheduling, and SQLx persistence.
+# Must not execute probe requests directly against staging targets.
+[dependencies]
+vs-core = { workspace = true }
+vs-evidence = { workspace = true }

@@ -1,0 +1,3 @@
+# VerifyStack Clippy configuration
+# Reference: docs/VerifyStack_SDE_v2.0.md Section 4 (no unsafe Rust, avoid unwrap on untrusted input)
+too-many-arguments-threshold = 7

@@ -1,0 +1,11 @@
+[package]
+name = "vs-transport"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+vs-core = { workspace = true }

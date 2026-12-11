@@ -1,0 +1,14 @@
+[package]
+name = "vs-runner"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Execution plane boundary (SDE Section 3.2 & Section 4):
+# Runner MUST NOT have direct database access (no SQLx / DB driver dependencies).
+[dependencies]
+vs-core = { workspace = true }
+vs-transport = { workspace = true }

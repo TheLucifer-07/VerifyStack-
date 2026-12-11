@@ -1,0 +1,36 @@
+# Decision Log & Unresolved Questions — VerifyStack
+
+Authoritative reference: [docs/VerifyStack_SDE_v2.0.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/VerifyStack_SDE_v2.0.md) (especially Section 19.1 & 19.2).
+
+## 1. Phase 0 Decisions (Recorded `W01.1`)
+
+| ID | Decision | Rationale | SDE Ref |
+|---|---|---|---|
+| `DL-001` | Rust package names: `vs-core`, `vs-transport`, `vs-evidence`, `vs-api`, `vs-runner`, `vs-cli` (`[[bin]] name = "verifystack"`). | Matches `cargo run -p vs-api`, `cargo run -p vs-runner` (Section 11.1) and `verifystack` binary (Section 10.2). | Sec 4, 10.2, 11.1 |
+| `DL-002` | Defer external Cargo dependencies, `rust-toolchain.toml`, and `Cargo.lock` until Rust is installed and the W01 compatibility spike passes. | `rustc`/`cargo`/`rustup` are not currently installed on the development machine; SDE Section 4 forbids inventing exact package versions before testing. | Sec 4, 19.2 |
+| `DL-003` | Set `edition = "2021"`, `unsafe_code = "forbid"`, `clippy::unwrap_used = "deny"` in workspace `Cargo.toml`. | Enforces memory safety and prevents `.unwrap()` panics on untrusted inputs across all crates. | Sec 4 |
+| `DL-004` | Enforce one-way Cargo dependency edges (`vs-api` omits `vs-transport`; `vs-runner` omits DB crates; `vs-core` has zero external I/O deps). | Mirrors trust boundaries at compile time. | Sec 3.2, 4 |
+| `DL-005` | Defer `compose.yaml` and `LICENSE` creation. | `compose.yaml` services depend on `W01.2` (`demo-api`) and `W05` (`db`); `LICENSE` requires explicit founder approval. | Sec 11.1, 19.2 |
+
+## 2. Specification Clarifications & Potential Contradictions Identified
+
+| ID | Area | Observation in SDE v2.0 | Resolution / Action Needed |
+|---|---|---|---|
+| `SC-001` | Rule `cross_path` vs. `T12` | Section 5.1 states the cross path is derived from `owner_path` and cannot be independently specified (and the normative JSON example omits `cross_path`), whereas `T12` says `"Rule unknown/duplicate fields or wrong cross path -> 422; no job"`. | In `W02.1`, strictly reject any `cross_path` field as an unknown field (`422`) and derive cross path exclusively from `owner_path` server-side. Confirm in `contracts/rule.schema.json`. |
+| `SC-002` | HTTP header limit & DNS pinning in Reqwest | Section 6.1/6.2 require max response headers 16 KiB and connection-coupled DNS/IP verification (`F15`, `T16`). Standard high-level `reqwest` APIs do not directly expose raw pre-parse header byte caps without custom `hyper`/connector instrumentation. | Dedicated `W03` transport spike required before selecting exact HTTP client crates; fail closed if requirements cannot be enforced. |
+| `SC-003` | Local HTTP fixture vs. HTTPS-only policy | Section 11.1 uses `http://127.0.0.1:8081` locally, while Section 6.1 requires canonical HTTPS origins in hosted environments. | Enforce compile/runtime profile guard: loopback HTTP allowed ONLY when `APP_ENV=local` and `TARGET_APPROVAL_MODE=fixed_fixture`; hosted startup fails closed if local bypass or non-HTTPS origins exist (`T23`). |
+| `SC-004` | Canonical JSON storage vs. JSONB | Section 9.1 permits storing canonical RFC 8785 bytes or reconstructing equivalently from `JSONB` with golden vectors. PostgreSQL `JSONB` normalizes key order/whitespace differently from RFC 8785 in edge cases. | Recommend storing canonical UTF-8 bytes alongside queryable metadata in `W05`/`W06` so `SHA-256` verification is exact (`T24`, `T43`). |
+| `SC-005` | `vs-cli --local` vs. hosted trust | Section 3.2 states local CLI executes probes directly without API/DB, while Section 9.2 requires trusted deployment records for release gates. | Local CLI evidence MUST carry explicit local/untrusted provenance and MUST NOT satisfy hosted promotion gates. |
+
+## 3. Unresolved Decisions & Blockers (Do Not Invent)
+
+| ID | Unresolved Item | Owner | Blocking Gate | Source |
+|---|---|---|---|---|
+| `UD-01` | Install Rust toolchain (`rustup`, `rustc`, `cargo`) on development machine and execute W01 compatibility spike (`rust-toolchain.toml` + `Cargo.lock`). | Developer / Machine Owner | Rust workspace validation & `W02` | Machine inspection |
+| `UD-02` | Start Docker daemon for local container workflows; install OpenTofu (`tofu`) prior to `W09`. | Developer / Ops | `W01.2` Compose / `W09` IaC | Machine inspection |
+| `UD-03` | Software license selection for CLI/core and commercial terms. | Founders | Public repo / release | SDE 19.2 |
+| `UD-04` | Exact hackathon deadline, AWS credits, allowed AWS services, target AWS region, and monthly spend ceiling. | Founders | Before `W09` provisioning | SDE 19.2 |
+| `UD-05` | Private fixture TLS/DNS mechanism on ECS vs. controlled public HTTPS fallback. | Backend | `W09` network spike | SDE 6.1, 19.2 |
+| `UD-06` | Trusted deployment record implementation and fixture context oracle protocol. | Both | `W01.3` / `W06.2` | SDE 19.2 |
+| `UD-07` | Exact HTTP stack capability for 16 KiB header limit and DNS-to-connect IP pinning. | Backend | `W03` transport spike | SDE 19.2 |
+| `UD-08` | Security vulnerability reporting contact email/channel, independent pilot reviewer, and pilot data-processing/target-authorization docs. | Founders / Security Reviewer | Public repo / `W11` | SDE 15, 19.2 |

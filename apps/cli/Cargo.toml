@@ -1,0 +1,17 @@
+[package]
+name = "vs-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "verifystack"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+vs-core = { workspace = true }
+vs-transport = { workspace = true }
+vs-evidence = { workspace = true }

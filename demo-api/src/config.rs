@@ -101,11 +101,33 @@ impl fmt::Debug for SecretToken {
     }
 }
 
+/// Startup-only context fault simulation for isolated local harness testing (SDE Section 11.3).
+///
+/// Prohibited in `demo` and `pilot` environments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextFault {
+    None,
+    InactiveChallenger,
+    SameTenant,
+}
+
+impl ContextFault {
+    fn parse(raw: &str) -> Result<Self, ConfigError> {
+        match raw.trim() {
+            "none" => Ok(Self::None),
+            "inactive_challenger" => Ok(Self::InactiveChallenger),
+            "same_tenant" => Ok(Self::SameTenant),
+            other => Err(ConfigError::InvalidContextFault(other.to_owned())),
+        }
+    }
+}
+
 /// Validated startup configuration for the synthetic `demo-api` service.
 #[derive(Debug, Clone)]
 pub struct FixtureConfig {
     pub app_env: AppEnv,
     pub mode: FixtureMode,
+    pub context_fault: ContextFault,
     pub bind_addr: SocketAddr,
     pub allow_non_loopback: bool,
     pub isolated_test_network: bool,
@@ -123,6 +145,12 @@ pub enum ConfigError {
 
     #[error("unsupported DEMO_API_MODE `{0}`; expected secure or vulnerable")]
     InvalidMode(String),
+
+    #[error("unsupported DEMO_API_CONTEXT_FAULT `{0}`; expected none, inactive_challenger, or same_tenant")]
+    InvalidContextFault(String),
+
+    #[error("context fault simulation is only permitted when APP_ENV=local")]
+    ContextFaultOutsideLocal,
 
     #[error("invalid DEMO_API_BIND socket address `{0}`")]
     InvalidBindAddr(String),
@@ -174,6 +202,15 @@ impl FixtureConfig {
             Some(val) if !val.trim().is_empty() => FixtureMode::parse(&val)?,
             _ => FixtureMode::Secure,
         };
+
+        let context_fault = match lookup("DEMO_API_CONTEXT_FAULT") {
+            Some(val) if !val.trim().is_empty() => ContextFault::parse(&val)?,
+            _ => ContextFault::None,
+        };
+
+        if context_fault != ContextFault::None && app_env != AppEnv::Local {
+            return Err(ConfigError::ContextFaultOutsideLocal);
+        }
 
         let bind_raw = lookup("DEMO_API_BIND")
             .filter(|v| !v.trim().is_empty())
@@ -236,6 +273,7 @@ impl FixtureConfig {
         Ok(Self {
             app_env,
             mode,
+            context_fault,
             bind_addr,
             allow_non_loopback,
             isolated_test_network,

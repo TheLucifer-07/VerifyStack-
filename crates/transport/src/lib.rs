@@ -1,9 +1,16 @@
 //! VerifyStack safe probe transport and inspection (`vs-transport`).
 //!
-//! Scaffolded in W01.1. Target allowlist enforcement, connection-coupled DNS/IP
-//! policy, bounded HTTP transport, strict JSON inspection, and credential/context
-//! adapters will be implemented in W03 and W04 per `docs/VerifyStack_SDE_v2.0.md`
-//! Section 4 and Section 6.
+//! In `W02.4`, provides the restricted local-only fixture transport (`local_fixture`)
+//! for `verifystack verify --local`. Full production egress enforcement, connection-coupled
+//! DNS/IP validation, and wire-level header limits are deferred to `W03`.
+
+pub mod local_fixture;
+
+pub use local_fixture::{
+    LocalFixtureCredentials, LocalFixtureRunner, LocalSecret, LocalTransportConfig,
+    TransportConfigError, DEFAULT_LOCAL_FIXTURE_ORIGIN, MAX_RESPONSE_BODY_BYTES,
+    MAX_RESPONSE_HEADER_BYTES,
+};
 
 /// Crate boundary role identifier.
 pub const CRATE_ROLE: &str = "safe-transport";
@@ -18,6 +25,14 @@ mod tests {
     #[test]
     fn transport_links_domain_core() {
         assert_eq!(CRATE_ROLE, "safe-transport");
-        assert_eq!(vs_core::CRATE_ROLE, "domain-core");
+        assert_eq!(CORE_BOUNDARY_ROLE, "domain-core");
+    }
+
+    #[test]
+    fn local_transport_rejects_arbitrary_external_origins() {
+        assert!(LocalTransportConfig::for_local_origin("https://example.com").is_err());
+        assert!(LocalTransportConfig::for_local_origin("http://169.254.169.254").is_err());
+        assert!(LocalTransportConfig::for_local_origin("http://127.0.0.1:8081/extra").is_err());
+        assert!(LocalTransportConfig::for_local_origin("http://127.0.0.1:8081").is_ok());
     }
 }

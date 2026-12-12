@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://verifystack.dev/contracts/rule.schema.json",
+  "title": "VerifyStack TenantIsolationGet Rule v2",
+  "description": "Strict rule contract for VerifyStack v2.0 tenant_isolation_get rules (SDE Section 5.1). Note: JSON Schema cannot express all runtime parser invariants; vs-core additionally enforces max 16384-byte document size, max nesting depth 32, duplicate JSON object key rejection, owner_actor != challenger_actor, and owner_path != challenger_path.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "rule_key",
+    "owner_actor",
+    "challenger_actor",
+    "owner_path",
+    "challenger_path",
+    "owner_control",
+    "challenger_control",
+    "denial",
+    "protected_markers",
+    "context_contract"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "kind": {
+      "type": "string",
+      "const": "tenant_isolation_get"
+    },
+    "rule_key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "owner_actor": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "challenger_actor": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "owner_path": {
+      "type": "string",
+      "pattern": "^(?:/[A-Za-z0-9_-]+)+$",
+      "minLength": 2,
+      "maxLength": 512
+    },
+    "challenger_path": {
+      "type": "string",
+      "pattern": "^(?:/[A-Za-z0-9_-]+)+$",
+      "minLength": 2,
+      "maxLength": 512
+    },
+    "owner_control": {
+      "$ref": "#/$defs/PositiveControl"
+    },
+    "challenger_control": {
+      "$ref": "#/$defs/PositiveControl"
+    },
+    "denial": {
+      "$ref": "#/$defs/DenialContract"
+    },
+    "protected_markers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[ -~]{1,128}$",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "context_contract": {
+      "type": "string",
+      "const": "fixture_identity_v1"
+    }
+  },
+  "$defs": {
+    "PositiveControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "pointer", "value"],
+      "properties": {
+        "status": {
+          "type": "integer",
+          "const": 200
+        },
+        "pointer": {
+          "type": "string",
+          "pattern": "^/(?:[^~/]|~[01])*(?:/(?:[^~/]|~[01])*)*$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "DenialContract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "code_pointer", "code_value"],
+      "properties": {
+        "status": {
+          "type": "integer",
+          "enum": [403, 404]
+        },
+        "code_pointer": {
+          "type": "string",
+          "pattern": "^/(?:[^~/]|~[01])*(?:/(?:[^~/]|~[01])*)*$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "code_value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    }
+  }
+}

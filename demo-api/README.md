@@ -59,3 +59,4 @@ Graceful shutdown: send `SIGINT` (`Ctrl-C`) or `SIGTERM`.
 - `DEMO_API_MODE=vulnerable` is prohibited when `APP_ENV=pilot`.
 - Local placeholder tokens are rejected when `APP_ENV` is `demo` or `pilot`.
 - Tokens must be non-empty and distinct, and `Debug` formatting redacts them to `[REDACTED]`.
+- Optional `DEMO_API_CONTEXT_FAULT` (`none` [default], `inactive_challenger`, `same_tenant`) is accepted ONLY when `APP_ENV=local` for local invalid-context verification (`W01.3`/`T05`/`T06`).

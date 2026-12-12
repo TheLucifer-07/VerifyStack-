@@ -8,6 +8,9 @@
 /// Crate boundary role identifier.
 pub const CRATE_ROLE: &str = "safe-transport";
 
+/// Linked domain core role identifier.
+pub const CORE_BOUNDARY_ROLE: &str = vs_core::CRATE_ROLE;
+
 #[cfg(test)]
 mod tests {
     use super::*;

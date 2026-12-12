@@ -1,6 +1,6 @@
 # Implementation Progress — VerifyStack
 
-Last updated: 2026-12-11 (Phase 0 — `W01.1`)
+Last updated: 2026-12-12 (`W01.2` — Synthetic Fixture API)
 
 Status definitions:
 - **Implemented:** Code/functionality built and complete for its task scope.
@@ -9,35 +9,31 @@ Status definitions:
 - **Pending:** Planned future work package or task not yet started.
 - **Blocked:** Cannot execute or verify due to a missing prerequisite or environment blocker.
 
-## 1. Phase 0 (`W01.1`) Artifact Status
+## 1. Completed & Scaffolded Artifact Status
 
 | Item | Status | Notes |
 |---|---|---|
-| Authoritative SDE (`docs/VerifyStack_SDE_v2.0.md`) | Preserved (unmodified) | Verified intact |
-| Git repository (`git init` on `main`) | **Validated** | Initialized and inspected via `git status` |
-| Root config (`.gitignore`, `.editorconfig`, `.env.example`, `Cargo.toml`, `rustfmt.toml`, `clippy.toml`) | **Implemented** (Phase 0 config) | Synthetic placeholders only; no license selected |
-| Rust workspace libraries (`crates/core`, `crates/transport`, `crates/evidence`) | **Scaffolded** | Boundary `Cargo.toml` + `src/lib.rs` stubs + unit test stubs; compilation blocked |
-| Rust app boundaries (`apps/api`, `apps/runner`, `apps/cli`) | **Scaffolded** | Boundary `Cargo.toml` + `src/main.rs` stubs; compilation blocked |
-| Monorepo directories (`frontend/`, `contracts/`, `database/migrations/`, `demo-api/`, `fixtures/`, `rules/`, `tests/`, `infra/aws/`, `scripts/`, `.github/`) | **Scaffolded** | README placeholders and `.github/ISSUE_TEMPLATE/engineering_task.md` |
-| Engineering docs (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/*.md`, `docs/adr/README.md`) | **Implemented** (Phase 0 docs) | Traceable to SDE v2.0 |
-| `rust-toolchain.toml` & `Cargo.lock` | **Blocked / Pending** | Blocked on installing Rust (`rustup`/`rustc`/`cargo`) and running W01 compatibility spike |
+| Authoritative SDE (`docs/VerifyStack_SDE_v2.0.md`) | Preserved (unmodified) | Verified intact (1,029 lines / 84,025 bytes) |
+| Rust toolchain (`rust-toolchain.toml` & `Cargo.lock`) | **Validated** | `rustc 1.100.1` + `cargo 1.100.1` installed; `rust-toolchain.toml` pinned; `Cargo.lock` committed |
+| Workspace crates (`crates/core`, `crates/transport`, `crates/evidence`) & apps (`apps/api`, `apps/runner`, `apps/cli`) | **Scaffolded & Validated** | Compiles cleanly with zero warnings; 3 scaffold unit tests pass; engine/API/runner/CLI logic pending `W02`–`W07` |
+| Synthetic Fixture API (`demo-api/`) | **Implemented & Validated** (`W01.2`) | Independent Rust/Axum service with `secure`/`vulnerable` startup modes, seeded A/B tenants & invoices, structured `403 TENANT_ACCESS_DENIED`, identity/environment context endpoints, and 10 Axum/Tower integration tests |
+| Remaining directories (`frontend/`, `contracts/`, `database/migrations/`, `fixtures/`, `rules/`, `tests/`, `infra/aws/`, `scripts/`, `.github/`) | **Scaffolded** | README placeholders and issue template; implementation deferred to `W01.3`–`W11` |
 
-## 2. Validation Check Ledger (Phase 0)
+## 2. Validation Check Ledger
 
 | Check | Status | Details |
 |---|---|---|
-| `git status` | **Validated** | Clean repository detection on branch `main` |
-| `cargo metadata` | **Blocked** | `rustc` / `cargo` / `rustup` not installed on this machine |
-| `cargo fmt --check` | **Blocked** | `cargo` not installed on this machine |
-| `cargo check --workspace` | **Blocked** | `cargo` not installed on this machine |
-| `cargo test --workspace` | **Blocked** | `cargo` not installed on this machine |
-| Structure & config review | **Validated** | Directory boundaries, `.env.example` synthetic placeholders, and unmodified SDE verified |
+| `cargo fmt --all -- --check` | **Validated** | Formatting verified across workspace |
+| `cargo clippy --workspace --all-targets -- -D warnings` | **Validated** | Zero warnings across all crates, `demo-api`, and integration tests (`unsafe_code = "forbid"`, `unwrap_used = "deny"`) |
+| `cargo check --workspace --locked` | **Validated** | Clean locked compilation across all 7 workspace members |
+| `cargo test --workspace --locked` | **Validated** | 13 tests passing (`3` core/transport/evidence stub unit tests + `10` `demo-api` integration tests) |
+| `git status` & SDE integrity | **Validated** | Repository clean except tracked W01.2 updates; `docs/VerifyStack_SDE_v2.0.md` unmodified |
 
 ## 3. Work Package Tracker (`W01`–`W11`)
 
 | WP | Status | Acceptance Tests |
 |---|---|---|
-| `W01.1` Repository initialization, ownership, ADRs, foundations | **Scaffolded** (Rust validation **Blocked** on local Rust install) | — |
-| `W01.2` Seeded A/B fixture & fixed/vulnerable modes | **Pending** (Recommended next task) | — |
-| `W01.3` Trusted identity/revision metadata & manual baseline | **Pending** | — |
+| `W01.1` Repository initialization, ownership, ADRs, toolchain spike | **Validated** | — |
+| `W01.2` Seeded A/B fixture & isolated secure/vulnerable modes (`demo-api/`) | **Implemented & Validated** (Axum/Tower tests; fault-injection modes like truncated/timeout remain for `W01.3`/`W03`) | — |
+| `W01.3` Trusted identity/revision metadata & manual baseline | **Pending** (Recommended next task) | — |
 | `W02`–`W11` | **Pending** | `T01`–`T48`: **NOT_RUN** |

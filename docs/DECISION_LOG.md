@@ -11,6 +11,8 @@ Authoritative reference: [docs/VerifyStack_SDE_v2.0.md](file:///Users/animireddy
 | `DL-003` | Set `edition = "2021"`, `unsafe_code = "forbid"`, `clippy::unwrap_used = "deny"` in workspace `Cargo.toml`. | Enforces memory safety and prevents `.unwrap()` panics on untrusted inputs across all crates. | Sec 4 |
 | `DL-004` | Enforce one-way Cargo dependency edges (`vs-api` omits `vs-transport`; `vs-runner` omits DB crates; `vs-core` has zero external I/O deps). | Mirrors trust boundaries at compile time. | Sec 3.2, 4 |
 | `DL-005` | Defer `compose.yaml` and `LICENSE` creation. | `compose.yaml` services depend on `W01.2` (`demo-api`) and `W05` (`db`); `LICENSE` requires explicit founder approval. | Sec 11.1, 19.2 |
+| `DL-006` | Use Rust/Axum (`axum 0.8.9`, `tokio 1.54.1`) for both VerifyStack and the independent `demo-api` synthetic fixture oracle, registered in workspace `Cargo.toml` without depending on `vs-core`, `vs-transport`, or `vs-evidence`. | SDE Section 11.3 permits Express.js or Rust; using Rust/Axum avoids Node.js backend proliferation, preserves a single backend toolchain/lockfile (`Cargo.lock`), enforces `unsafe_code = "forbid"`, and keeps `demo-api` decoupled from the verification engine. | Sec 4, 11.3 |
+| `DL-007` | Pin Rust toolchain `1.100.1` in `rust-toolchain.toml` (with `clippy` and `rustfmt`) and commit `Cargo.lock` after W01 compatibility verification on `aarch64-apple-darwin`. | Resolves `UD-01` and establishes reproducible `--locked` workspace builds. | Sec 4, 19.2 |
 
 ## 2. Specification Clarifications & Potential Contradictions Identified
 
@@ -26,7 +28,7 @@ Authoritative reference: [docs/VerifyStack_SDE_v2.0.md](file:///Users/animireddy
 
 | ID | Unresolved Item | Owner | Blocking Gate | Source |
 |---|---|---|---|---|
-| `UD-01` | Install Rust toolchain (`rustup`, `rustc`, `cargo`) on development machine and execute W01 compatibility spike (`rust-toolchain.toml` + `Cargo.lock`). | Developer / Machine Owner | Rust workspace validation & `W02` | Machine inspection |
+| `UD-01` | **Resolved (`DL-007`):** Install Rust toolchain (`rustup`, `rustc`, `cargo`) on development machine and execute W01 compatibility spike (`rust-toolchain.toml` pinned to `1.100.1` + `Cargo.lock`). | Developer / Machine Owner | Resolved for `W01`/`W02` | Machine inspection |
 | `UD-02` | Start Docker daemon for local container workflows; install OpenTofu (`tofu`) prior to `W09`. | Developer / Ops | `W01.2` Compose / `W09` IaC | Machine inspection |
 | `UD-03` | Software license selection for CLI/core and commercial terms. | Founders | Public repo / release | SDE 19.2 |
 | `UD-04` | Exact hackathon deadline, AWS credits, allowed AWS services, target AWS region, and monthly spend ceiling. | Founders | Before `W09` provisioning | SDE 19.2 |

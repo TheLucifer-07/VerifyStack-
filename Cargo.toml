@@ -7,6 +7,7 @@ members = [
     "apps/api",
     "apps/runner",
     "apps/cli",
+    "demo-api",
 ]
 
 [workspace.package]
@@ -14,12 +15,21 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
-# No external crate versions are pinned here until the W01 Rust toolchain
-# compatibility spike is executed (see docs/VerifyStack_SDE_v2.0.md Section 4 & 19.2).
+# Versions verified during W01 Rust compatibility spike on rustc 1.100.1.
+# vs-core MUST remain free of Axum, SQLx, Reqwest, AWS SDK, and UI dependencies.
 [workspace.dependencies]
 vs-core = { path = "crates/core" }
 vs-transport = { path = "crates/transport" }
 vs-evidence = { path = "crates/evidence" }
+axum = "0.8.9"
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+tower = { version = "0.5.3", features = ["util"] }
+http-body-util = "0.1.5"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

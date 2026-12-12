@@ -3,8 +3,9 @@ use axum::routing::get;
 use axum::{Json, Router};
 
 use crate::auth::AuthenticatedPrincipal;
-use crate::config::FixtureMode;
+use crate::config::{ContextFault, FixtureMode};
 use crate::error::FixtureError;
+use crate::fixtures::{CHALLENGER_ALIAS, OWNER_TENANT_ID};
 use crate::models::{EnvironmentContextResponse, HealthResponse, IdentityContextResponse, Invoice};
 use crate::AppState;
 
@@ -84,9 +85,25 @@ async fn get_identity_context(
     State(state): State<AppState>,
     AuthenticatedPrincipal(principal): AuthenticatedPrincipal,
 ) -> Json<IdentityContextResponse> {
+    let mut tenant_id = principal.tenant_id;
+    let mut active = principal.active;
+
+    if principal.alias == CHALLENGER_ALIAS {
+        match state.config.context_fault {
+            ContextFault::None => {}
+            ContextFault::InactiveChallenger => {
+                active = false;
+            }
+            ContextFault::SameTenant => {
+                tenant_id = OWNER_TENANT_ID.to_owned();
+            }
+        }
+    }
+
     tracing::info!(
         subject = %principal.subject,
-        tenant_id = %principal.tenant_id,
+        tenant_id = %tenant_id,
+        active = active,
         fixture_revision = %state.config.fixture_revision,
         "identity context lookup"
     );
@@ -94,8 +111,8 @@ async fn get_identity_context(
     Json(IdentityContextResponse {
         alias: principal.alias,
         subject: principal.subject,
-        tenant_id: principal.tenant_id,
-        active: principal.active,
+        tenant_id,
+        active,
         fixture_revision: state.config.fixture_revision.clone(),
         deployment_revision: state.config.deployment_revision.clone(),
     })

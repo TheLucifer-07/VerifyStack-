@@ -1,5 +1,5 @@
 # Verification Rules (`rules/`)
 
-Status: **Scaffolded (W01.1)** — golden rule contracts begin in **W02.1** (`T01`, `T12`, `T24`).
+Status: **Implemented (`W02.1`)** — golden v2 `tenant_isolation_get` rule contracts.
 
-All rules in VerifyStack v2.0 MVP use `kind = "tenant_isolation_get"` and `schema_version = 2` (`docs/VerifyStack_SDE_v2.0.md` Section 5.1).
+- [rules/TI-001.json](file:///Users/animireddyhemachandu/Desktop/VerifyStack/rules/TI-001.json): Normative `TI-001` rule (`schema_version: 2`, `kind: "tenant_isolation_get"`, `TENANT_B` vs `TENANT_A`, `/api/invoices/inv_b_001`, `403 TENANT_ACCESS_DENIED`, marker `synthetic-b-canary-001`, `fixture_identity_v1`).

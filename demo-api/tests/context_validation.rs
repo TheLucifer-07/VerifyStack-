@@ -179,4 +179,47 @@ fn startup_config_validation_enforces_safety_invariants() {
     assert!(!debug_str.contains(OWNER_TOKEN));
     assert!(!debug_str.contains(CHALLENGER_TOKEN));
     assert!(debug_str.contains("[REDACTED]"));
+
+    let mut fault_in_demo = base_vars();
+    fault_in_demo.insert("APP_ENV", "demo");
+    fault_in_demo.insert("DEMO_API_CONTEXT_FAULT", "same_tenant");
+    assert!(matches!(
+        FixtureConfig::from_lookup(|k| fault_in_demo.get(k).map(|v| (*v).to_owned())),
+        Err(ConfigError::ContextFaultOutsideLocal)
+    ));
+}
+
+#[tokio::test]
+async fn local_context_fault_modes_simulate_inactive_and_same_tenant() {
+    let mut inactive_vars = base_vars();
+    inactive_vars.insert("DEMO_API_CONTEXT_FAULT", "inactive_challenger");
+    let inactive_cfg =
+        match FixtureConfig::from_lookup(|k| inactive_vars.get(k).map(|v| (*v).to_owned())) {
+            Ok(cfg) => cfg,
+            Err(err) => panic!("inactive fault config failed: {err}"),
+        };
+    let (status, body) = get_json(
+        inactive_cfg,
+        "/api/context/identity",
+        Some(CHALLENGER_TOKEN),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["active"], false);
+
+    let mut same_tenant_vars = base_vars();
+    same_tenant_vars.insert("DEMO_API_CONTEXT_FAULT", "same_tenant");
+    let same_tenant_cfg =
+        match FixtureConfig::from_lookup(|k| same_tenant_vars.get(k).map(|v| (*v).to_owned())) {
+            Ok(cfg) => cfg,
+            Err(err) => panic!("same_tenant fault config failed: {err}"),
+        };
+    let (status_same, body_same) = get_json(
+        same_tenant_cfg,
+        "/api/context/identity",
+        Some(CHALLENGER_TOKEN),
+    )
+    .await;
+    assert_eq!(status_same, StatusCode::OK);
+    assert_eq!(body_same["tenant_id"], "tenant_b");
 }

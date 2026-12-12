@@ -2,7 +2,22 @@
 
 **VerifyStack** is a continuous application authorization guarantee verification platform that turns explicit cross-tenant authorization contracts into deterministic, context-validated, release-bound verification evidence.
 
-> **Project status:** Phase 0 (`W01.1` repository foundation). The specification is defined in [docs/VerifyStack_SDE_v2.0.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/VerifyStack_SDE_v2.0.md). The verification engine, database migrations, synthetic fixture, frontend, CI pipelines, and AWS infrastructure are **not yet implemented**.
+> **Project status:** `W01` and `W02` (`W02.1`–`W02.4`) are implemented and validated locally. The pure verification core (`vs-core`), RFC 8785 rule canonicalization/hashing (`vs-evidence`), restricted local fixture transport (`vs-transport`), `verifystack` local CLI (`validate` / `verify --local`), and synthetic fixture oracle (`demo-api`) are operational. Production transport hardening (`W03`), hosted auth (`W04`), PostgreSQL persistence (`W05`), evidence export/signing (`W06`/`W11`), React dashboard (`W07`), CI gates (`W08`), and AWS IaC (`W09`) remain **pending**.
+
+## Quick Local CLI Usage (`W02.4`)
+
+1. Start the synthetic fixture in one terminal:
+   ```sh
+   APP_ENV=local DEMO_API_MODE=secure DEMO_API_BIND=127.0.0.1:8081 cargo run -p demo-api
+   ```
+2. Validate a rule contract and inspect its canonical SHA-256 hash:
+   ```sh
+   cargo run -p vs-cli -- validate --rule rules/TI-001.json
+   ```
+3. Run five-probe local verification against the synthetic fixture (local untrusted provenance; unsuitable for hosted promotion):
+   ```sh
+   cargo run -p vs-cli -- verify --local --rule rules/TI-001.json
+   ```
 
 ## Architecture Overview
 

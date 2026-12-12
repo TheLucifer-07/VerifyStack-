@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "kind": "tenant_isolation_get",
+  "rule_key": "TI-001",
+  "owner_actor": "TENANT_B",
+  "challenger_actor": "TENANT_A",
+  "owner_path": "/api/invoices/inv_b_001",
+  "challenger_path": "/api/invoices/inv_a_001",
+  "owner_control": {
+    "status": 200,
+    "pointer": "/id",
+    "value": "inv_b_001"
+  },
+  "challenger_control": {
+    "status": 200,
+    "pointer": "/id",
+    "value": "inv_a_001"
+  },
+  "denial": {
+    "status": 403,
+    "code_pointer": "/code",
+    "code_value": "TENANT_ACCESS_DENIED"
+  },
+  "protected_markers": [
+    "synthetic-b-canary-001"
+  ],
+  "context_contract": "fixture_identity_v1"
+}

@@ -1,8 +1,16 @@
-//! VerifyStack canonical evidence and signing boundary (`vs-evidence`).
+//! VerifyStack canonical evidence and hashing boundary (`vs-evidence`).
 //!
-//! Scaffolded in W01.1. RFC 8785 canonical JSON representation, SHA-256 hashing,
-//! redacted manifest export, and pilot KMS signing interfaces will be implemented
-//! in W06 and W11 per `docs/VerifyStack_SDE_v2.0.md` Section 4 and Section 9.
+//! Implements RFC 8785 (JCS) canonical JSON serialization and SHA-256 hashing
+//! for validated rules and evidence payloads (`docs/VerifyStack_SDE_v2.0.md` Section 5.1 & 9.1).
+//! Pilot KMS signing and release-gate binding are deferred to W06 and W11.
+
+pub mod canonical;
+pub mod hash;
+
+pub use canonical::{
+    canonicalize_rule, canonicalize_serializable, canonicalize_value, EvidenceError,
+};
+pub use hash::{canonical_rule_and_hash, rule_sha256, sha256_hex};
 
 /// Crate boundary role identifier.
 pub const CRATE_ROLE: &str = "evidence";
@@ -17,6 +25,6 @@ mod tests {
     #[test]
     fn evidence_links_domain_core() {
         assert_eq!(CRATE_ROLE, "evidence");
-        assert_eq!(vs_core::CRATE_ROLE, "domain-core");
+        assert_eq!(CORE_BOUNDARY_ROLE, "domain-core");
     }
 }

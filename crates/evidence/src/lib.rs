@@ -9,6 +9,7 @@ pub mod hash;
 
 pub use canonical::{
     canonicalize_rule, canonicalize_serializable, canonicalize_value, EvidenceError,
+    MAX_SAFE_CANONICAL_INT, MIN_SAFE_CANONICAL_INT,
 };
 pub use hash::{canonical_rule_and_hash, rule_sha256, sha256_hex};
 

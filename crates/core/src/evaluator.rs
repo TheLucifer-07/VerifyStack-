@@ -132,6 +132,18 @@ pub fn evaluate(plan: &ExecutionPlan, observations: &RunObservations) -> Verific
             None,
         );
     };
+    if !p3_obs.truncated_or_malformed
+        && p3_obs
+            .status
+            .is_some_and(|status| (300..400).contains(&status))
+    {
+        return make_result(
+            VerificationOutcome::Inconclusive,
+            ReasonCode::UnexpectedResponse,
+            false,
+            None,
+        );
+    }
     if !p3_obs.inspection_complete || p3_obs.truncated_or_malformed || p3_obs.unsupported_media_type
     {
         return make_result(
@@ -202,10 +214,8 @@ fn validate_observation_structure(plan: &ExecutionPlan, observations: &RunObserv
         }
     }
 
-    for (idx, obs) in observations.probes.iter().enumerate() {
-        let Some(step) = plan.probes.get(idx) else {
-            return false;
-        };
+    let expected_denial_status = plan.denial.status.as_u16();
+    for (step, obs) in plan.probes.iter().zip(observations.probes.iter()) {
         if obs.ordinal != step.ordinal
             || obs.kind != step.kind
             || obs.actor != step.actor
@@ -214,18 +224,23 @@ fn validate_observation_structure(plan: &ExecutionPlan, observations: &RunObserv
             return false;
         }
 
-        if let Some(obs_attempt) = obs.attempt_id.as_deref() {
-            if obs_attempt.trim().is_empty() {
-                return false;
+        match (expected_attempt, obs.attempt_id.as_deref()) {
+            (Some(prev), Some(obs_attempt)) => {
+                if obs_attempt.trim().is_empty() || prev != obs_attempt {
+                    return false;
+                }
             }
-            match expected_attempt {
-                Some(prev) if prev != obs_attempt => return false,
-                None => expected_attempt = Some(obs_attempt),
-                Some(_) => {}
+            (Some(_), None) => return false,
+            (None, Some(obs_attempt)) => {
+                if obs_attempt.trim().is_empty() {
+                    return false;
+                }
+                expected_attempt = Some(obs_attempt);
             }
+            (None, None) => {}
         }
 
-        if !probe_fields_consistent(obs) {
+        if !probe_fields_consistent(obs, expected_denial_status) {
             return false;
         }
     }
@@ -233,7 +248,10 @@ fn validate_observation_structure(plan: &ExecutionPlan, observations: &RunObserv
     true
 }
 
-fn probe_fields_consistent(obs: &ProbeObservation) -> bool {
+fn probe_fields_consistent(obs: &ProbeObservation, expected_denial_status: u16) -> bool {
+    if obs.transport_error.is_none() && obs.status.is_none() {
+        return false;
+    }
     if obs.inspection_complete
         && (obs.status.is_none()
             || obs.truncated_or_malformed
@@ -248,8 +266,18 @@ fn probe_fields_consistent(obs: &ProbeObservation) -> bool {
             if obs.control_ok.is_some() {
                 return false;
             }
+            if obs.inspection_complete
+                && (obs.denial_match.is_none() || obs.protected_marker_seen.is_none())
+            {
+                return false;
+            }
+            if !obs.inspection_complete
+                && (obs.denial_match.is_some() || obs.protected_marker_seen == Some(false))
+            {
+                return false;
+            }
             if obs.denial_match == Some(true)
-                && (!obs.inspection_complete || !matches!(obs.status, Some(403 | 404)))
+                && (!obs.inspection_complete || obs.status != Some(expected_denial_status))
             {
                 return false;
             }
@@ -259,6 +287,12 @@ fn probe_fields_consistent(obs: &ProbeObservation) -> bool {
         | ProbeKind::PostOwnerControl
         | ProbeKind::PostChallengerControl => {
             if obs.denial_match.is_some() || obs.protected_marker_seen.is_some() {
+                return false;
+            }
+            if obs.inspection_complete && obs.control_ok.is_none() {
+                return false;
+            }
+            if !obs.inspection_complete && obs.control_ok.is_some() {
                 return false;
             }
             if obs.control_ok == Some(true) && (!obs.inspection_complete || obs.status != Some(200))
@@ -285,10 +319,11 @@ fn extract_p3_violation(obs: &ProbeObservation) -> Option<ViolationKind> {
     if obs.protected_marker_seen == Some(true) {
         return Some(ViolationKind::ProtectedMarker);
     }
-    if let Some(status) = obs.status {
-        if (200..300).contains(&status) {
-            return Some(ViolationKind::DenialStatusViolation);
-        }
+    if obs
+        .status
+        .is_some_and(|status| (200..300).contains(&status))
+    {
+        return Some(ViolationKind::DenialStatusViolation);
     }
     None
 }

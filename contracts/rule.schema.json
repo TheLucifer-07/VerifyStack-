@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://verifystack.dev/contracts/rule.schema.json",
   "title": "VerifyStack TenantIsolationGet Rule v2",
-  "description": "Strict rule contract for VerifyStack v2.0 tenant_isolation_get rules (SDE Section 5.1). Note: JSON Schema cannot express all runtime parser invariants; vs-core additionally enforces max 16384-byte document size, max nesting depth 32, duplicate JSON object key rejection, owner_actor != challenger_actor, and owner_path != challenger_path.",
+  "description": "Strict rule contract for VerifyStack v2.0 tenant_isolation_get rules (SDE Section 5.1). Note: JSON Schema cannot express all runtime parser invariants; vs-core additionally enforces max 16384-byte document size, max nesting depth 32, duplicate JSON object key rejection (including unicode-escaped keys), integer lexical representation (rejecting e.g. 2.0 or 200.0), UTF-8 byte lengths vs JSON Schema character maxLength for pointers and scalar values, owner_actor != challenger_actor, and owner_path != challenger_path.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -74,7 +74,7 @@
       "uniqueItems": true,
       "items": {
         "type": "string",
-        "pattern": "^[ -~]{1,128}$",
+        "pattern": "^ *[!-~][ -~]{0,127}$",
         "minLength": 1,
         "maxLength": 128
       }
@@ -96,12 +96,13 @@
         },
         "pointer": {
           "type": "string",
-          "pattern": "^/(?:[^~/]|~[01])*(?:/(?:[^~/]|~[01])*)*$",
+          "pattern": "^/(?:[^~/\\u0000-\\u001f\\u007f]|~[01])*(?:/(?:[^~/\\u0000-\\u001f\\u007f]|~[01])*)*$",
           "minLength": 1,
           "maxLength": 128
         },
         "value": {
           "type": "string",
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\u0000-\\u0020\\u007f\\s][^\\u0000-\\u001f\\u007f]*$",
           "minLength": 1,
           "maxLength": 128
         }
@@ -118,12 +119,13 @@
         },
         "code_pointer": {
           "type": "string",
-          "pattern": "^/(?:[^~/]|~[01])*(?:/(?:[^~/]|~[01])*)*$",
+          "pattern": "^/(?:[^~/\\u0000-\\u001f\\u007f]|~[01])*(?:/(?:[^~/\\u0000-\\u001f\\u007f]|~[01])*)*$",
           "minLength": 1,
           "maxLength": 128
         },
         "code_value": {
           "type": "string",
+          "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\u0000-\\u0020\\u007f\\s][^\\u0000-\\u001f\\u007f]*$",
           "minLength": 1,
           "maxLength": 128
         }

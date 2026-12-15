@@ -64,7 +64,10 @@ pub fn extract_json_pointer_string<'a>(value: &'a Value, pointer: &JsonPointer) 
                 current = map.get(&token)?;
             }
             Value::Array(items) => {
-                if token.starts_with('0') && token.len() > 1 {
+                if token.is_empty()
+                    || (token.len() > 1 && token.starts_with('0'))
+                    || !token.bytes().all(|b| b.is_ascii_digit())
+                {
                     return None;
                 }
                 let index: usize = token.parse().ok()?;
@@ -76,23 +79,40 @@ pub fn extract_json_pointer_string<'a>(value: &'a Value, pointer: &JsonPointer) 
     current.as_str()
 }
 
-/// Recursively inspects all object keys and string values in a parsed JSON value
+/// Iteratively inspects all object keys and string values in a parsed JSON value
 /// for any configured synthetic protected marker (SDE Section 6.2 & T11).
 pub fn contains_any_protected_marker(value: &Value, markers: &[SyntheticMarker]) -> bool {
-    match value {
-        Value::String(s) => markers.iter().any(|m| s.contains(m.as_str())),
-        Value::Array(items) => items
-            .iter()
-            .any(|item| contains_any_protected_marker(item, markers)),
-        Value::Object(map) => map.iter().any(|(key, val)| {
-            markers.iter().any(|m| key.contains(m.as_str()))
-                || contains_any_protected_marker(val, markers)
-        }),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    if markers.is_empty() {
+        return false;
     }
+
+    let mut stack = vec![value];
+    while let Some(node) = stack.pop() {
+        match node {
+            Value::String(s) => {
+                if markers.iter().any(|m| s.contains(m.as_str())) {
+                    return true;
+                }
+            }
+            Value::Array(items) => {
+                stack.extend(items.iter());
+            }
+            Value::Object(map) => {
+                for (key, val) in map {
+                    if markers.iter().any(|m| key.contains(m.as_str())) {
+                        return true;
+                    }
+                    stack.push(val);
+                }
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
+    }
+    false
 }
 
 struct JsonScanner<'a> {
+    text: &'a str,
     bytes: &'a [u8],
     pos: usize,
     max_depth: usize,
@@ -101,6 +121,7 @@ struct JsonScanner<'a> {
 impl<'a> JsonScanner<'a> {
     fn new(input: &'a str, max_depth: usize) -> Self {
         Self {
+            text: input,
             bytes: input.as_bytes(),
             pos: 0,
             max_depth,
@@ -137,9 +158,12 @@ impl<'a> JsonScanner<'a> {
         let Some(b) = self.peek() else {
             return Err(self.err("unexpected end of JSON input"));
         };
+        let next_depth = depth.checked_add(1).ok_or(CoreError::NestingTooDeep {
+            max_depth: self.max_depth,
+        })?;
         match b {
-            b'{' => self.parse_object(depth + 1),
-            b'[' => self.parse_array(depth + 1),
+            b'{' => self.parse_object(next_depth),
+            b'[' => self.parse_array(next_depth),
             b'"' => {
                 let _ = self.parse_string()?;
                 Ok(())
@@ -172,9 +196,10 @@ impl<'a> JsonScanner<'a> {
                 return Err(self.err("expected object key string"));
             }
             let key = self.parse_string()?;
-            if !seen.insert(key.clone()) {
+            if seen.contains(&key) {
                 return Err(CoreError::DuplicateJsonKey { key });
             }
+            seen.insert(key);
             self.skip_ws();
             if self.peek() != Some(b':') {
                 return Err(self.err("expected `:` after object key"));
@@ -251,10 +276,14 @@ impl<'a> JsonScanner<'a> {
                         b'u' => {
                             let code = self.parse_hex4()?;
                             if (0xD800..=0xDBFF).contains(&code) {
-                                if self.bytes.get(self.pos..self.pos + 2) != Some(b"\\u") {
+                                let end = self
+                                    .pos
+                                    .checked_add(2)
+                                    .ok_or_else(|| self.err("unpaired high UTF-16 surrogate"))?;
+                                if self.bytes.get(self.pos..end) != Some(b"\\u") {
                                     return Err(self.err("unpaired high UTF-16 surrogate"));
                                 }
-                                self.pos += 2;
+                                self.pos = end;
                                 let low = self.parse_hex4()?;
                                 if !(0xDC00..=0xDFFF).contains(&low) {
                                     return Err(self.err("invalid low UTF-16 surrogate"));
@@ -284,14 +313,16 @@ impl<'a> JsonScanner<'a> {
                     self.pos += 1;
                 }
                 _ => {
-                    let rest = std::str::from_utf8(&self.bytes[self.pos..])
-                        .map_err(|_| self.err("invalid UTF-8 in JSON string"))?;
-                    let ch = rest
-                        .chars()
-                        .next()
-                        .ok_or_else(|| self.err("unexpected EOF in UTF-8 char"))?;
+                    let ch = self
+                        .text
+                        .get(self.pos..)
+                        .and_then(|rest| rest.chars().next())
+                        .ok_or_else(|| self.err("invalid UTF-8 boundary in JSON string"))?;
                     out.push(ch);
-                    self.pos += ch.len_utf8();
+                    self.pos = self
+                        .pos
+                        .checked_add(ch.len_utf8())
+                        .ok_or_else(|| self.err("JSON string offset overflow"))?;
                 }
             }
         }
@@ -299,20 +330,27 @@ impl<'a> JsonScanner<'a> {
     }
 
     fn parse_hex4(&mut self) -> Result<u16, CoreError> {
+        let end = self
+            .pos
+            .checked_add(4)
+            .ok_or_else(|| self.err("incomplete \\uXXXX escape"))?;
         let slice = self
             .bytes
-            .get(self.pos..self.pos + 4)
+            .get(self.pos..end)
             .ok_or_else(|| self.err("incomplete \\uXXXX escape"))?;
         let hex_str = std::str::from_utf8(slice).map_err(|_| self.err("non-UTF8 hex escape"))?;
         let val = u16::from_str_radix(hex_str, 16)
             .map_err(|_| self.err("invalid hex digit in \\uXXXX escape"))?;
-        self.pos += 4;
+        self.pos = end;
         Ok(val)
     }
 
     fn expect_literal(&mut self, lit: &[u8]) -> Result<(), CoreError> {
-        if self.bytes.get(self.pos..self.pos + lit.len()) == Some(lit) {
-            self.pos += lit.len();
+        let Some(end) = self.pos.checked_add(lit.len()) else {
+            return Err(self.err("invalid JSON literal"));
+        };
+        if self.bytes.get(self.pos..end) == Some(lit) {
+            self.pos = end;
             Ok(())
         } else {
             Err(self.err("invalid JSON literal"))

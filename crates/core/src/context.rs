@@ -39,23 +39,21 @@ impl ContextSnapshot {
             && !self.owner.expired
             && self.challenger.active
             && !self.challenger.expired
-            && !self.owner.subject.trim().is_empty()
-            && !self.challenger.subject.trim().is_empty()
-            && self.owner.subject != self.challenger.subject
+            && are_clean_distinct(&self.owner.subject, &self.challenger.subject)
             && self.has_distinct_tenants()
-            && !self.owner.fixture_revision.trim().is_empty()
-            && !self.challenger.fixture_revision.trim().is_empty()
-            && self.owner.fixture_revision == self.challenger.fixture_revision
-            && !self.owner.deployment_revision.trim().is_empty()
-            && !self.challenger.deployment_revision.trim().is_empty()
-            && self.owner.deployment_revision == self.challenger.deployment_revision
+            && are_clean_equal(
+                &self.owner.fixture_revision,
+                &self.challenger.fixture_revision,
+            )
+            && are_clean_equal(
+                &self.owner.deployment_revision,
+                &self.challenger.deployment_revision,
+            )
     }
 
-    /// Returns `true` when both actors have non-empty, distinct tenant identifiers.
+    /// Returns `true` when both actors have clean, non-empty, distinct tenant identifiers.
     pub fn has_distinct_tenants(&self) -> bool {
-        !self.owner.tenant_id.trim().is_empty()
-            && !self.challenger.tenant_id.trim().is_empty()
-            && self.owner.tenant_id != self.challenger.tenant_id
+        are_clean_distinct(&self.owner.tenant_id, &self.challenger.tenant_id)
     }
 }
 
@@ -70,14 +68,30 @@ pub struct ContextObservation {
 }
 
 impl ContextObservation {
-    /// Returns `true` if both `pre` and `post` exist and share identical fixture/deployment revisions.
+    /// Returns `true` if both `pre` and `post` exist and share identical non-empty fixture/deployment revisions.
     pub fn revisions_match(&self) -> bool {
         match (&self.pre, &self.post) {
             (Some(pre), Some(post)) => {
-                pre.owner.fixture_revision == post.owner.fixture_revision
-                    && pre.challenger.fixture_revision == post.challenger.fixture_revision
-                    && pre.owner.deployment_revision == post.owner.deployment_revision
-                    && pre.challenger.deployment_revision == post.challenger.deployment_revision
+                are_clean_equal(
+                    &pre.owner.fixture_revision,
+                    &pre.challenger.fixture_revision,
+                ) && are_clean_equal(&pre.owner.fixture_revision, &post.owner.fixture_revision)
+                    && are_clean_equal(
+                        &post.owner.fixture_revision,
+                        &post.challenger.fixture_revision,
+                    )
+                    && are_clean_equal(
+                        &pre.owner.deployment_revision,
+                        &pre.challenger.deployment_revision,
+                    )
+                    && are_clean_equal(
+                        &pre.owner.deployment_revision,
+                        &post.owner.deployment_revision,
+                    )
+                    && are_clean_equal(
+                        &post.owner.deployment_revision,
+                        &post.challenger.deployment_revision,
+                    )
             }
             _ => false,
         }
@@ -90,4 +104,16 @@ impl ContextObservation {
             _ => false,
         }
     }
+}
+
+fn is_clean_non_empty(value: &str) -> bool {
+    !value.is_empty() && value.trim() == value && !value.bytes().any(|b| b.is_ascii_control())
+}
+
+fn are_clean_distinct(lhs: &str, rhs: &str) -> bool {
+    is_clean_non_empty(lhs) && is_clean_non_empty(rhs) && lhs != rhs
+}
+
+fn are_clean_equal(lhs: &str, rhs: &str) -> bool {
+    is_clean_non_empty(lhs) && lhs == rhs
 }

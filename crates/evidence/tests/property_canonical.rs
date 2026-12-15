@@ -1,5 +1,5 @@
 use proptest::prelude::*;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use vs_core::TenantIsolationRule;
 use vs_evidence::{canonical_rule_and_hash, canonicalize_value, sha256_hex};
 
@@ -8,7 +8,7 @@ fn ident_strategy() -> impl Strategy<Value = String> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+    #![proptest_config(ProptestConfig::with_cases(10_000))]
 
     #[test]
     fn prop_canonically_equivalent_rules_produce_identical_hashes(
@@ -91,5 +91,50 @@ proptest! {
         };
         prop_assert_eq!(&recanon, &canon_a);
         prop_assert_eq!(sha256_hex(recanon.as_bytes()), hash_a);
+    }
+}
+
+#[test]
+fn fuzz_canonical_serialization_bounded_deterministic() {
+    let mut state: u64 = 0x5EED_CA11_2026_0005;
+    let mut next_u64 = || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+
+    for _ in 0..10_000 {
+        let mut map = Map::new();
+        let fields = 1 + (next_u64() as usize % 8);
+        for idx in 0..fields {
+            let key = format!("k_{}_{}", idx, next_u64() % 100);
+            let val = match next_u64() % 6 {
+                0 => Value::Null,
+                1 => Value::Bool((next_u64() & 1) == 0),
+                2 => {
+                    let bound = (next_u64() % 2_000_000_000) as i64 - 1_000_000_000;
+                    json!(bound)
+                }
+                3 => Value::String(format!("v\n\t\\{}\"", next_u64())),
+                4 => json!([next_u64() % 100, "x"]),
+                _ => json!(1.25),
+            };
+            map.insert(key, val);
+        }
+        let val = Value::Object(map);
+        if let Ok(canon) = canonicalize_value(&val) {
+            let parsed: Value = match serde_json::from_str(&canon) {
+                Ok(v) => v,
+                Err(err) => panic!("canonical JSON must be valid JSON: {err}"),
+            };
+            let recanon = match canonicalize_value(&parsed) {
+                Ok(s) => s,
+                Err(err) => panic!("re-canonicalization failed: {err}"),
+            };
+            assert_eq!(recanon, canon);
+            assert_eq!(sha256_hex(recanon.as_bytes()), sha256_hex(canon.as_bytes()));
+        }
     }
 }

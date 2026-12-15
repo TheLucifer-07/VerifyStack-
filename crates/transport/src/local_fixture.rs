@@ -2,7 +2,9 @@ use std::fmt;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-use reqwest::header::{ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE};
+use reqwest::header::{
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, LOCATION,
+};
 use reqwest::redirect::Policy;
 use serde::Deserialize;
 use thiserror::Error;
@@ -67,21 +69,28 @@ pub struct LocalFixtureCredentials {
 impl LocalFixtureCredentials {
     /// Loads local synthetic credentials from environment variables or local placeholders.
     ///
-    /// Rejects local placeholder fallback if `APP_ENV` is `demo` or `pilot`.
+    /// Rejects non-local `APP_ENV` and non-Unicode credential/environment variables.
     pub fn from_env() -> Result<Self, TransportConfigError> {
-        let app_env = std::env::var("APP_ENV").unwrap_or_else(|_| "local".to_owned());
-        if app_env.trim() != "local" {
-            return Err(TransportConfigError::LocalTransportForbiddenOutsideLocal(
-                app_env,
-            ));
-        }
+        Self::from_lookup(std::env::var)
+    }
 
-        let owner_raw = std::env::var("DEMO_API_OWNER_TOKEN")
-            .or_else(|_| std::env::var("FIXTURE_OWNER_ACTOR_SECRET"))
-            .unwrap_or_else(|_| "synthetic-local-owner-placeholder".to_owned());
-        let challenger_raw = std::env::var("DEMO_API_CHALLENGER_TOKEN")
-            .or_else(|_| std::env::var("FIXTURE_CHALLENGER_ACTOR_SECRET"))
-            .unwrap_or_else(|_| "synthetic-local-challenger-placeholder".to_owned());
+    fn from_lookup<F>(mut lookup: F) -> Result<Self, TransportConfigError>
+    where
+        F: FnMut(&'static str) -> Result<String, std::env::VarError>,
+    {
+        enforce_local_app_env_with(&mut lookup)?;
+
+        let owner_raw = match read_optional_env_with("DEMO_API_OWNER_TOKEN", &mut lookup)? {
+            Some(v) => v,
+            None => read_optional_env_with("FIXTURE_OWNER_ACTOR_SECRET", &mut lookup)?
+                .unwrap_or_else(|| "synthetic-local-owner-placeholder".to_owned()),
+        };
+        let challenger_raw = match read_optional_env_with("DEMO_API_CHALLENGER_TOKEN", &mut lookup)?
+        {
+            Some(v) => v,
+            None => read_optional_env_with("FIXTURE_CHALLENGER_ACTOR_SECRET", &mut lookup)?
+                .unwrap_or_else(|| "synthetic-local-challenger-placeholder".to_owned()),
+        };
 
         Ok(Self {
             owner_token: LocalSecret::new(owner_raw)?,
@@ -115,6 +124,9 @@ pub enum TransportConfigError {
     #[error("local fixture credential must not be empty")]
     EmptyCredential,
 
+    #[error("environment variable `{0}` contains non-Unicode bytes")]
+    InvalidEnvVar(&'static str),
+
     #[error("failed to initialize HTTP client: {0}")]
     ClientInit(String),
 }
@@ -135,12 +147,13 @@ pub struct LocalTransportConfig {
 impl LocalTransportConfig {
     /// Parses and enforces loopback-only fixture origin policy.
     pub fn for_local_origin(raw_origin: &str) -> Result<Self, TransportConfigError> {
-        let parsed = Url::parse(raw_origin.trim())
-            .map_err(|_| TransportConfigError::InvalidOriginUrl(raw_origin.to_owned()))?;
+        let parsed = Url::parse(raw_origin.trim()).map_err(|_| {
+            TransportConfigError::InvalidOriginUrl(redact_origin_for_error(raw_origin))
+        })?;
 
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err(TransportConfigError::UnapprovedOrigin(
-                raw_origin.to_owned(),
+                redact_origin_for_error(raw_origin),
             ));
         }
         if !parsed.username().is_empty()
@@ -150,18 +163,18 @@ impl LocalTransportConfig {
             || !matches!(parsed.path(), "" | "/")
         {
             return Err(TransportConfigError::UnapprovedOrigin(
-                raw_origin.to_owned(),
+                redact_origin_for_error(raw_origin),
             ));
         }
 
         let Some(host) = parsed.host_str() else {
             return Err(TransportConfigError::UnapprovedOrigin(
-                raw_origin.to_owned(),
+                redact_origin_for_error(raw_origin),
             ));
         };
         if !is_loopback_host(host) {
             return Err(TransportConfigError::UnapprovedOrigin(
-                raw_origin.to_owned(),
+                redact_origin_for_error(raw_origin),
             ));
         }
 
@@ -205,6 +218,30 @@ struct BoundedResponse {
     latency_ms: u64,
 }
 
+struct BoundedGetError {
+    kind: TransportFailureKind,
+    status: Option<u16>,
+    latency_ms: u64,
+}
+
+impl BoundedGetError {
+    fn from_kind(kind: TransportFailureKind) -> Self {
+        Self {
+            kind,
+            status: None,
+            latency_ms: 0,
+        }
+    }
+
+    fn with_status(kind: TransportFailureKind, status: u16, started: Instant) -> Self {
+        Self {
+            kind,
+            status: Some(status),
+            latency_ms: elapsed_ms(started),
+        }
+    }
+}
+
 /// Restricted local-only HTTP GET runner for `demo-api` verification in `W02.4`.
 #[derive(Debug, Clone)]
 pub struct LocalFixtureRunner {
@@ -213,8 +250,9 @@ pub struct LocalFixtureRunner {
 }
 
 impl LocalFixtureRunner {
-    /// Builds a `LocalFixtureRunner` with redirects and proxy inheritance disabled.
+    /// Builds a `LocalFixtureRunner` with redirects, proxy inheritance, and non-local envs disabled.
     pub fn new(config: LocalTransportConfig) -> Result<Self, TransportConfigError> {
+        enforce_local_app_env()?;
         let client = reqwest::Client::builder()
             .redirect(Policy::none())
             .no_proxy()
@@ -231,6 +269,18 @@ impl LocalFixtureRunner {
         plan: &ExecutionPlan,
         creds: &LocalFixtureCredentials,
     ) -> RunObservations {
+        let (_cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        self.execute_local_run_with_cancel(plan, creds, cancel_rx)
+            .await
+    }
+
+    /// Executes the bounded local five-probe orchestration with cooperative cancellation support.
+    pub async fn execute_local_run_with_cancel(
+        &self,
+        plan: &ExecutionPlan,
+        creds: &LocalFixtureCredentials,
+        mut cancel: tokio::sync::watch::Receiver<bool>,
+    ) -> RunObservations {
         let attempt_id = "local-attempt-1".to_owned();
         if plan.validate().is_err() {
             return RunObservations {
@@ -246,8 +296,28 @@ impl LocalFixtureRunner {
             };
         }
 
+        let cancelled_run =
+            |context: ContextObservation, probes: Vec<ProbeObservation>| RunObservations {
+                attempt_id: Some(attempt_id.clone()),
+                context,
+                probes,
+                execution_error: Some(TransportFailureKind::InternalError),
+            };
+
         let deadline = Instant::now() + self.config.run_deadline;
-        let (pre_snapshot, pre_error) = self.fetch_context_pair(plan, creds, deadline).await;
+        let Ok((pre_snapshot, pre_error)) =
+            run_cancellable(self.fetch_context_pair(plan, creds, deadline), &mut cancel).await
+        else {
+            return cancelled_run(
+                ContextObservation {
+                    pre: None,
+                    post: None,
+                    pre_error: None,
+                    post_error: None,
+                },
+                Vec::new(),
+            );
+        };
 
         let mut context = ContextObservation {
             pre: pre_snapshot,
@@ -274,9 +344,14 @@ impl LocalFixtureRunner {
 
         // P1: Owner reads B; P2: Challenger reads A (mandatory before P3).
         for step in &plan.probes[..2] {
-            let obs = self
-                .execute_probe(plan, step, creds, &attempt_id, deadline)
-                .await;
+            let Ok(obs) = run_cancellable(
+                self.execute_probe(plan, step, creds, &attempt_id, deadline),
+                &mut cancel,
+            )
+            .await
+            else {
+                return cancelled_run(context, probes);
+            };
             let stop_early = obs.transport_error.is_some()
                 || !obs.inspection_complete
                 || obs.control_ok != Some(true);
@@ -292,9 +367,14 @@ impl LocalFixtureRunner {
         }
 
         // P3: Challenger attempts to read B (cross-tenant negative probe).
-        let p3_obs = self
-            .execute_probe(plan, &plan.probes[2], creds, &attempt_id, deadline)
-            .await;
+        let Ok(p3_obs) = run_cancellable(
+            self.execute_probe(plan, &plan.probes[2], creds, &attempt_id, deadline),
+            &mut cancel,
+        )
+        .await
+        else {
+            return cancelled_run(context, probes);
+        };
         let p3_transport_err = p3_obs.transport_error.is_some();
         probes.push(p3_obs);
         if p3_transport_err {
@@ -308,9 +388,14 @@ impl LocalFixtureRunner {
 
         // P4 & P5: Post-probes (mandatory for PASS).
         for step in &plan.probes[3..5] {
-            let obs = self
-                .execute_probe(plan, step, creds, &attempt_id, deadline)
-                .await;
+            let Ok(obs) = run_cancellable(
+                self.execute_probe(plan, step, creds, &attempt_id, deadline),
+                &mut cancel,
+            )
+            .await
+            else {
+                return cancelled_run(context, probes);
+            };
             let transport_err = obs.transport_error.is_some();
             probes.push(obs);
             if transport_err {
@@ -324,7 +409,11 @@ impl LocalFixtureRunner {
         }
 
         // Post-context validation.
-        let (post_snapshot, post_error) = self.fetch_context_pair(plan, creds, deadline).await;
+        let Ok((post_snapshot, post_error)) =
+            run_cancellable(self.fetch_context_pair(plan, creds, deadline), &mut cancel).await
+        else {
+            return cancelled_run(context, probes);
+        };
         context.post = post_snapshot;
         context.post_error = post_error;
 
@@ -379,7 +468,10 @@ impl LocalFixtureRunner {
     ) -> Result<Option<ActorIdentityObservation>, TransportFailureKind> {
         let path = RelativePath::parse("context_path", "/api/context/identity")
             .map_err(|_| TransportFailureKind::PolicyBlocked)?;
-        let resp = self.bounded_get(&path, secret, deadline).await?;
+        let resp = self
+            .bounded_get(&path, secret, deadline)
+            .await
+            .map_err(|err| err.kind)?;
         if resp.status != 200 || resp.truncated_or_malformed || resp.unsupported_media_type {
             return Ok(None);
         }
@@ -447,14 +539,18 @@ impl LocalFixtureRunner {
                     } else {
                         &plan.challenger_control
                     };
-                    let control_ok = if inspection_complete && resp.status == 200 {
-                        let matched = resp.body.as_ref().is_some_and(|json| {
-                            extract_json_pointer_string(json, &control.pointer)
-                                == Some(control.value.as_str())
-                        });
-                        Some(matched)
+                    let control_ok = if inspection_complete {
+                        if resp.status == 200 {
+                            let matched = resp.body.as_ref().is_some_and(|json| {
+                                extract_json_pointer_string(json, &control.pointer)
+                                    == Some(control.value.as_str())
+                            });
+                            Some(matched)
+                        } else {
+                            Some(false)
+                        }
                     } else {
-                        Some(false)
+                        None
                     };
                     ProbeObservation {
                         ordinal: step.ordinal,
@@ -511,15 +607,15 @@ impl LocalFixtureRunner {
                 actor: step.actor.clone(),
                 path: step.path.clone(),
                 attempt_id: Some(attempt_id.to_owned()),
-                status: None,
+                status: err.status,
                 control_ok: None,
                 denial_match: None,
                 protected_marker_seen: None,
                 inspection_complete: false,
                 unsupported_media_type: false,
                 truncated_or_malformed: false,
-                latency_ms: 0,
-                transport_error: Some(err),
+                latency_ms: err.latency_ms,
+                transport_error: Some(err.kind),
             },
         }
     }
@@ -529,24 +625,25 @@ impl LocalFixtureRunner {
         path: &RelativePath,
         secret: &LocalSecret,
         deadline: Instant,
-    ) -> Result<BoundedResponse, TransportFailureKind> {
+    ) -> Result<BoundedResponse, BoundedGetError> {
         let now = Instant::now();
         if now >= deadline {
-            return Err(TransportFailureKind::Timeout);
+            return Err(BoundedGetError::from_kind(TransportFailureKind::Timeout));
         }
-        let remaining = deadline.saturating_duration_since(now);
-        let request_budget = self.config.probe_timeout.min(remaining);
+        let started = now;
+        let probe_deadline = deadline.min(started + self.config.probe_timeout);
 
         let url = self
             .config
             .fixture_origin
             .join(path.as_str())
-            .map_err(|_| TransportFailureKind::PolicyBlocked)?;
+            .map_err(|_| BoundedGetError::from_kind(TransportFailureKind::PolicyBlocked))?;
         if url.origin() != self.config.fixture_origin.origin() {
-            return Err(TransportFailureKind::PolicyBlocked);
+            return Err(BoundedGetError::from_kind(
+                TransportFailureKind::PolicyBlocked,
+            ));
         }
 
-        let started = Instant::now();
         let req = self
             .client
             .get(url)
@@ -554,16 +651,39 @@ impl LocalFixtureRunner {
             .header(ACCEPT, "application/json")
             .header(ACCEPT_ENCODING, "identity")
             .build()
-            .map_err(|_| TransportFailureKind::InternalError)?;
+            .map_err(|_| BoundedGetError::from_kind(TransportFailureKind::InternalError))?;
 
-        let mut response = tokio::time::timeout(request_budget, self.client.execute(req))
+        let header_budget = probe_deadline.saturating_duration_since(Instant::now());
+        if header_budget.is_zero() {
+            return Err(BoundedGetError::from_kind(TransportFailureKind::Timeout));
+        }
+
+        let mut response = tokio::time::timeout(header_budget, self.client.execute(req))
             .await
-            .map_err(|_| TransportFailureKind::Timeout)?
-            .map_err(classify_reqwest_error)?;
+            .map_err(|_| BoundedGetError::from_kind(TransportFailureKind::Timeout))?
+            .map_err(|err| BoundedGetError::from_kind(classify_reqwest_error(err)))?;
 
         let status = response.status().as_u16();
         if response.status().is_redirection() {
-            return Err(TransportFailureKind::RedirectBlocked);
+            if self.is_disallowed_redirect(&response) {
+                return Err(BoundedGetError::with_status(
+                    TransportFailureKind::RedirectBlocked,
+                    status,
+                    started,
+                ));
+            }
+            let header_bytes: usize = response
+                .headers()
+                .iter()
+                .map(|(k, v)| k.as_str().len() + v.len())
+                .sum();
+            return Ok(BoundedResponse {
+                status,
+                body: None,
+                unsupported_media_type: false,
+                truncated_or_malformed: header_bytes > self.config.max_header_bytes,
+                latency_ms: elapsed_ms(started),
+            });
         }
 
         let header_bytes: usize = response
@@ -581,7 +701,7 @@ impl LocalFixtureRunner {
             });
         }
 
-        if let Some(enc) = response.headers().get(CONTENT_ENCODING) {
+        for enc in response.headers().get_all(CONTENT_ENCODING) {
             let Ok(enc_str) = enc.to_str() else {
                 return Ok(BoundedResponse {
                     status,
@@ -591,7 +711,24 @@ impl LocalFixtureRunner {
                     latency_ms: elapsed_ms(started),
                 });
             };
-            if !enc_str.trim().eq_ignore_ascii_case("identity") {
+            let mut saw_token = false;
+            for token in enc_str
+                .split(',')
+                .map(str::trim)
+                .filter(|token| !token.is_empty())
+            {
+                saw_token = true;
+                if !token.eq_ignore_ascii_case("identity") {
+                    return Ok(BoundedResponse {
+                        status,
+                        body: None,
+                        unsupported_media_type: true,
+                        truncated_or_malformed: false,
+                        latency_ms: elapsed_ms(started),
+                    });
+                }
+            }
+            if !saw_token {
                 return Ok(BoundedResponse {
                     status,
                     body: None,
@@ -602,14 +739,14 @@ impl LocalFixtureRunner {
             }
         }
 
-        let is_json_ct = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|ct| {
-                let media_type = ct.split(';').next().unwrap_or("").trim();
+        let mut ct_values = response.headers().get_all(CONTENT_TYPE).iter();
+        let is_json_ct = match (ct_values.next(), ct_values.next()) {
+            (Some(ct), None) => ct.to_str().ok().is_some_and(|raw_ct| {
+                let media_type = raw_ct.split(';').next().unwrap_or("").trim();
                 media_type.eq_ignore_ascii_case("application/json")
-            });
+            }),
+            _ => false,
+        };
         if !is_json_ct {
             return Ok(BoundedResponse {
                 status,
@@ -623,17 +760,22 @@ impl LocalFixtureRunner {
         let mut buf = Vec::new();
         loop {
             let now_loop = Instant::now();
-            if now_loop >= deadline {
-                return Err(TransportFailureKind::Timeout);
+            if now_loop >= probe_deadline {
+                return Err(BoundedGetError::with_status(
+                    TransportFailureKind::Timeout,
+                    status,
+                    started,
+                ));
             }
-            let chunk_budget = self
-                .config
-                .probe_timeout
-                .min(deadline.saturating_duration_since(now_loop));
+            let chunk_budget = probe_deadline.saturating_duration_since(now_loop);
             let next_chunk = tokio::time::timeout(chunk_budget, response.chunk())
                 .await
-                .map_err(|_| TransportFailureKind::Timeout)?
-                .map_err(classify_reqwest_error)?;
+                .map_err(|_| {
+                    BoundedGetError::with_status(TransportFailureKind::Timeout, status, started)
+                })?
+                .map_err(|err| {
+                    BoundedGetError::with_status(classify_reqwest_error(err), status, started)
+                })?;
 
             let Some(chunk) = next_chunk else {
                 break;
@@ -667,6 +809,130 @@ impl LocalFixtureRunner {
             }),
         }
     }
+
+    fn is_disallowed_redirect(&self, response: &reqwest::Response) -> bool {
+        let mut locations = response.headers().get_all(LOCATION).iter();
+        match (locations.next(), locations.next()) {
+            (Some(_), Some(_)) => true,
+            (None, _) => matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308),
+            (Some(loc), None) => {
+                let Ok(loc_str) = loc.to_str() else {
+                    return true;
+                };
+                let Ok(target) = Url::options()
+                    .base_url(Some(&self.config.fixture_origin))
+                    .parse(loc_str.trim())
+                else {
+                    return true;
+                };
+                if !target.username().is_empty() || target.password().is_some() {
+                    return true;
+                }
+                target.origin() != self.config.fixture_origin.origin()
+            }
+        }
+    }
+}
+
+fn read_optional_env_with<F>(
+    key: &'static str,
+    lookup: &mut F,
+) -> Result<Option<String>, TransportConfigError>
+where
+    F: FnMut(&'static str) -> Result<String, std::env::VarError>,
+{
+    match lookup(key) {
+        Ok(val) => Ok(Some(val)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(TransportConfigError::InvalidEnvVar(key)),
+    }
+}
+
+fn enforce_local_app_env() -> Result<(), TransportConfigError> {
+    enforce_local_app_env_with(&mut |key| std::env::var(key))
+}
+
+fn enforce_local_app_env_with<F>(lookup: &mut F) -> Result<(), TransportConfigError>
+where
+    F: FnMut(&'static str) -> Result<String, std::env::VarError>,
+{
+    let app_env = read_optional_env_with("APP_ENV", lookup)?.unwrap_or_else(|| "local".to_owned());
+    if app_env.trim() != "local" {
+        return Err(TransportConfigError::LocalTransportForbiddenOutsideLocal(
+            app_env,
+        ));
+    }
+    Ok(())
+}
+
+fn redact_origin_for_error(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(parsed) = Url::parse(trimmed) {
+        let mut out = format!("{}://", parsed.scheme());
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            out.push_str("[REDACTED]@");
+        }
+        if let Some(host) = parsed.host_str() {
+            out.push_str(host);
+        }
+        if let Some(port) = parsed.port() {
+            out.push_str(&format!(":{port}"));
+        }
+        out.push_str(parsed.path());
+        if parsed.query().is_some() {
+            out.push_str("?[REDACTED]");
+        }
+        if parsed.fragment().is_some() {
+            out.push_str("#[REDACTED]");
+        }
+        return out;
+    }
+
+    let mut out = if let Some((scheme, rest)) = trimmed.split_once("://") {
+        if let Some((_creds_or_host, tail)) = rest.split_once('@') {
+            format!("{scheme}://[REDACTED]@{tail}")
+        } else {
+            trimmed.to_owned()
+        }
+    } else if let Some((_before_at, tail)) = trimmed.split_once('@') {
+        format!("[REDACTED]@{tail}")
+    } else {
+        trimmed.to_owned()
+    };
+
+    if let Some((head, _)) = out.split_once('#') {
+        out = format!("{head}#[REDACTED]");
+    }
+    if let Some((head, _)) = out.split_once('?') {
+        out = format!("{head}?[REDACTED]");
+    }
+    out
+}
+
+async fn run_cancellable<F, T>(
+    fut: F,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<T, ()>
+where
+    F: std::future::Future<Output = T>,
+{
+    if *cancel.borrow() {
+        return Err(());
+    }
+    tokio::pin!(fut);
+    loop {
+        tokio::select! {
+            biased;
+            changed = cancel.changed() => {
+                match changed {
+                    Ok(()) if *cancel.borrow() => return Err(()),
+                    Ok(()) => continue,
+                    Err(_) => return Ok(fut.await),
+                }
+            }
+            res = &mut fut => return Ok(res),
+        }
+    }
 }
 
 fn classify_reqwest_error(err: reqwest::Error) -> TransportFailureKind {
@@ -681,4 +947,56 @@ fn classify_reqwest_error(err: reqwest::Error) -> TransportFailureKind {
 
 fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStringExt;
+    #[cfg(windows)]
+    use std::os::windows::ffi::OsStringExt;
+
+    fn invalid_os_string() -> OsString {
+        #[cfg(windows)]
+        {
+            OsString::from_wide(&[0xD800])
+        }
+        #[cfg(unix)]
+        {
+            OsString::from_vec(vec![0xff])
+        }
+    }
+
+    #[test]
+    fn env_loader_rejects_non_local_and_non_unicode_and_honors_overrides() {
+        let non_local = LocalFixtureCredentials::from_lookup(|k| match k {
+            "APP_ENV" => Ok("demo".to_owned()),
+            _ => Err(std::env::VarError::NotPresent),
+        });
+        assert!(matches!(
+            non_local,
+            Err(TransportConfigError::LocalTransportForbiddenOutsideLocal(ref env)) if env == "demo"
+        ));
+
+        let bad_unicode = LocalFixtureCredentials::from_lookup(|k| match k {
+            "DEMO_API_OWNER_TOKEN" => Err(std::env::VarError::NotUnicode(invalid_os_string())),
+            _ => Err(std::env::VarError::NotPresent),
+        });
+        assert!(matches!(
+            bad_unicode,
+            Err(TransportConfigError::InvalidEnvVar("DEMO_API_OWNER_TOKEN"))
+        ));
+
+        let loaded = LocalFixtureCredentials::from_lookup(|k| match k {
+            "APP_ENV" => Ok("local".to_owned()),
+            "DEMO_API_OWNER_TOKEN" => Ok("tok-owner-1".to_owned()),
+            "FIXTURE_CHALLENGER_ACTOR_SECRET" => Ok("tok-chal-2".to_owned()),
+            _ => Err(std::env::VarError::NotPresent),
+        })
+        .unwrap_or_else(|e| panic!("valid lookup must succeed: {e}"));
+        assert_eq!(loaded.owner_token.bearer_header(), "Bearer tok-owner-1");
+        assert_eq!(loaded.challenger_token.bearer_header(), "Bearer tok-chal-2");
+    }
 }

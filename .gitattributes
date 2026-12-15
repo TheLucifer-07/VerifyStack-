@@ -1,0 +1,10 @@
+# Enforce LF across source, config, and contract files so `rustfmt` (`newline_style = "Unix"`)
+# and cross-platform builds remain deterministic on Windows checkouts.
+* text=auto eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.sql text eol=lf

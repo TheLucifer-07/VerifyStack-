@@ -171,11 +171,7 @@ impl ExecutionPlan {
 
     /// Attaches a lowercase 64-hex SHA-256 rule digest to the compiled plan.
     pub fn with_rule_sha256(mut self, digest: String) -> Result<Self, CoreError> {
-        if digest.len() != 64
-            || !digest
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        {
+        if !is_valid_sha256_hex(&digest) {
             return Err(CoreError::InvalidPlan(
                 "rule_sha256 must be 64 lowercase hexadecimal characters".to_owned(),
             ));
@@ -186,6 +182,13 @@ impl ExecutionPlan {
 
     /// Verifies structural and security invariants of this execution plan.
     pub fn validate(&self) -> Result<(), CoreError> {
+        if let Some(ref digest) = self.rule_sha256 {
+            if !is_valid_sha256_hex(digest) {
+                return Err(CoreError::InvalidPlan(
+                    "rule_sha256 must be 64 lowercase hexadecimal characters".to_owned(),
+                ));
+            }
+        }
         if self.owner_actor == self.challenger_actor {
             return Err(CoreError::IdenticalActors);
         }
@@ -197,6 +200,12 @@ impl ExecutionPlan {
                 "cross_path must be derived identically from owner_path".to_owned(),
             ));
         }
+        crate::rule::validate_controls_and_markers(
+            &self.owner_control,
+            &self.challenger_control,
+            &self.denial,
+            &self.protected_markers,
+        )?;
         if !self.pre_context_required || !self.post_context_required {
             return Err(CoreError::InvalidPlan(
                 "pre_context_required and post_context_required must both be true".to_owned(),
@@ -273,4 +282,11 @@ impl ExecutionPlan {
         }
         Ok(())
     }
+}
+
+fn is_valid_sha256_hex(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }

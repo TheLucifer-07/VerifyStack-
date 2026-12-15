@@ -1,7 +1,13 @@
 use serde::Serialize;
 use serde_json::Value;
 use thiserror::Error;
-use vs_core::{CoreError, TenantIsolationRule};
+use vs_core::{CoreError, TenantIsolationRule, MAX_JSON_DEPTH};
+
+/// Maximum positive integer guaranteed exact under RFC 8785 IEEE 754 number formatting (`2^53 - 1`).
+pub const MAX_SAFE_CANONICAL_INT: i64 = (1_i64 << 53) - 1;
+
+/// Minimum negative integer guaranteed exact under RFC 8785 IEEE 754 number formatting (`-(2^53 - 1)`).
+pub const MIN_SAFE_CANONICAL_INT: i64 = -MAX_SAFE_CANONICAL_INT;
 
 /// Errors produced by canonicalization and digest generation.
 #[derive(Debug, Error)]
@@ -17,11 +23,19 @@ pub enum EvidenceError {
 
     #[error("floating-point numbers are disallowed in canonical verification artifacts")]
     FloatingPointDisallowed,
+
+    #[error(
+        "integer outside IEEE 754 exact interoperable canonical range [-(2^53 - 1), 2^53 - 1]"
+    )]
+    IntegerOutOfInteroperableRange,
+
+    #[error("JSON nesting depth exceeds maximum allowed depth {max_depth}")]
+    NestingTooDeep { max_depth: usize },
 }
 
 /// Canonicalizes an arbitrary `serde_json::Value` using RFC 8785 (JCS).
 pub fn canonicalize_value(value: &Value) -> Result<String, EvidenceError> {
-    reject_non_integer_numbers(value)?;
+    validate_canonical_value(value)?;
     serde_json_canonicalizer::to_string(value)
         .map_err(|err| EvidenceError::Canonicalization(err.to_string()))
 }
@@ -38,26 +52,46 @@ pub fn canonicalize_rule(rule: &TenantIsolationRule) -> Result<String, EvidenceE
     canonicalize_serializable(rule)
 }
 
-fn reject_non_integer_numbers(value: &Value) -> Result<(), EvidenceError> {
-    match value {
-        Value::Number(num) => {
-            if num.is_f64() && num.as_i64().is_none() && num.as_u64().is_none() {
-                return Err(EvidenceError::FloatingPointDisallowed);
+fn validate_canonical_value(root: &Value) -> Result<(), EvidenceError> {
+    let mut stack = vec![(root, 0usize)];
+    while let Some((value, depth)) = stack.pop() {
+        match value {
+            Value::Number(num) => {
+                if let Some(i) = num.as_i64() {
+                    if !(MIN_SAFE_CANONICAL_INT..=MAX_SAFE_CANONICAL_INT).contains(&i) {
+                        return Err(EvidenceError::IntegerOutOfInteroperableRange);
+                    }
+                } else if num.as_u64().is_some() {
+                    // Any u64 not representable as i64 is > i64::MAX > MAX_SAFE_CANONICAL_INT.
+                    return Err(EvidenceError::IntegerOutOfInteroperableRange);
+                } else {
+                    return Err(EvidenceError::FloatingPointDisallowed);
+                }
             }
-            Ok(())
-        }
-        Value::Array(items) => {
-            for item in items {
-                reject_non_integer_numbers(item)?;
+            Value::Array(items) => {
+                let next_depth = depth
+                    .checked_add(1)
+                    .filter(|&d| d <= MAX_JSON_DEPTH)
+                    .ok_or(EvidenceError::NestingTooDeep {
+                        max_depth: MAX_JSON_DEPTH,
+                    })?;
+                for item in items {
+                    stack.push((item, next_depth));
+                }
             }
-            Ok(())
-        }
-        Value::Object(map) => {
-            for val in map.values() {
-                reject_non_integer_numbers(val)?;
+            Value::Object(map) => {
+                let next_depth = depth
+                    .checked_add(1)
+                    .filter(|&d| d <= MAX_JSON_DEPTH)
+                    .ok_or(EvidenceError::NestingTooDeep {
+                        max_depth: MAX_JSON_DEPTH,
+                    })?;
+                for val in map.values() {
+                    stack.push((val, next_depth));
+                }
             }
-            Ok(())
+            Value::Null | Value::Bool(_) | Value::String(_) => {}
         }
-        Value::Null | Value::Bool(_) | Value::String(_) => Ok(()),
     }
+    Ok(())
 }

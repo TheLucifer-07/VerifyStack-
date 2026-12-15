@@ -58,26 +58,12 @@ impl TenantIsolationRule {
             return Err(CoreError::IdenticalPaths);
         }
 
-        self.owner_control.validate("owner_control")?;
-        self.challenger_control.validate("challenger_control")?;
-        self.denial.validate()?;
-
-        if self.protected_markers.is_empty() || self.protected_markers.len() > MAX_PROTECTED_MARKERS
-        {
-            return Err(CoreError::InvalidProtectedMarkers(format!(
-                "protected_markers must contain 1..={MAX_PROTECTED_MARKERS} entries"
-            )));
-        }
-
-        let mut seen = HashSet::new();
-        for marker in &self.protected_markers {
-            if !seen.insert(marker.as_str()) {
-                return Err(CoreError::InvalidProtectedMarkers(format!(
-                    "duplicate protected marker `{}`",
-                    marker.as_str()
-                )));
-            }
-        }
+        crate::rule::validate_controls_and_markers(
+            &self.owner_control,
+            &self.challenger_control,
+            &self.denial,
+            &self.protected_markers,
+        )?;
 
         Ok(())
     }
@@ -88,4 +74,34 @@ impl TenantIsolationRule {
     pub fn cross_path(&self) -> &RelativePath {
         &self.owner_path
     }
+}
+
+/// Validates owner/challenger controls, denial contract, and protected marker invariants.
+pub(crate) fn validate_controls_and_markers(
+    owner_control: &PositiveControl,
+    challenger_control: &PositiveControl,
+    denial: &DenialContract,
+    protected_markers: &[SyntheticMarker],
+) -> Result<(), CoreError> {
+    owner_control.validate("owner_control")?;
+    challenger_control.validate("challenger_control")?;
+    denial.validate()?;
+
+    if protected_markers.is_empty() || protected_markers.len() > MAX_PROTECTED_MARKERS {
+        return Err(CoreError::InvalidProtectedMarkers(format!(
+            "protected_markers must contain 1..={MAX_PROTECTED_MARKERS} entries"
+        )));
+    }
+
+    let mut seen = HashSet::new();
+    for marker in protected_markers {
+        if !seen.insert(marker.as_str()) {
+            return Err(CoreError::InvalidProtectedMarkers(format!(
+                "duplicate protected marker `{}`",
+                marker.as_str()
+            )));
+        }
+    }
+
+    Ok(())
 }

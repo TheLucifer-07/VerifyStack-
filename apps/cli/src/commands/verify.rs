@@ -43,7 +43,17 @@ pub async fn run(local: bool, rule_path: &Path, fixture_origin: Option<&str>) ->
         Err(err) => return emit_config_error(&err),
     };
 
-    let origin_from_env = std::env::var("LOCAL_FIXTURE_ORIGIN").ok();
+    let origin_from_env = if fixture_origin.is_none() {
+        match std::env::var("LOCAL_FIXTURE_ORIGIN") {
+            Ok(v) => Some(v),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return emit_config_error("LOCAL_FIXTURE_ORIGIN contains invalid Unicode")
+            }
+        }
+    } else {
+        None
+    };
     let origin_str = fixture_origin
         .or(origin_from_env.as_deref())
         .unwrap_or(DEFAULT_LOCAL_FIXTURE_ORIGIN);
@@ -68,7 +78,16 @@ pub async fn run(local: bool, rule_path: &Path, fixture_origin: Option<&str>) ->
         plan.rule_key, transport_cfg.fixture_origin
     );
 
-    let observations = runner.execute_local_run(&plan, &creds).await;
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            let _ = cancel_tx.send(true);
+        }
+    });
+
+    let observations = runner
+        .execute_local_run_with_cancel(&plan, &creds, cancel_rx)
+        .await;
     let result = evaluate(&plan, &observations);
     let exit_code = outcome_exit_code(result.outcome);
 

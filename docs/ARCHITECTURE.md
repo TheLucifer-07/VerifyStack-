@@ -57,3 +57,11 @@ Verdict precedence is strictly fail-closed (`ERROR` > pre-context `INCONCLUSIVE`
 ## 4. Persistence & Queue Model (Planned for W05)
 
 PostgreSQL 17 provides relational integrity, composite `(project_id, referenced_id)` foreign keys, immutable version rows (`rule_versions`, `target_versions`, `actor_versions`), bounded concurrency slots (`execution_slots` = 2 global, 1 per target), `FOR UPDATE SKIP LOCKED` claim transactions, attempt fencing, 15 s leases, 45 s run deadlines, and atomic terminal result writes.
+
+## Centralized Safe Transport & Bounded Response Inspection (`W03`)
+
+All outbound verification HTTP traffic runs exclusively through `ProbeTransport` (`crates/transport/src/client.rs`), enforcing strict module isolation:
+
+1. **Target Approval & Policy Gate (`target.rs`, `policy.rs`):** `TargetApproval::validate` + `ApprovedTarget::authorize_request_target` bind probes to exact approved origins (`ExecutionProfile::{Local, AwsDemo, ControlledPilot}`), GET-only method, allowlisted relative paths, non-expired approvals, and `RevocationChecker`. `TransportPolicy::validate_runtime_gate` rejects local configuration outside `APP_ENV=local` (`T23`) and disables `ControlledPilot` fail-closed until `UD-07` & `W09` gates pass.
+2. **Destination & Connection Coupling (`destination.rs`, `resolver.rs`):** `PolicyValidatingResolver` validates DNS answers against `DestinationPolicy` (blocking loopback, RFC 1918, IMDS `169.254.0.0/16`, IPv6 ULA/link-local/NAT64/6to4/mapped ranges unless explicitly scoped) and detects cross-probe DNS rebinding before TCP connect.
+3. **HTTP/TLS Hardening, Deadlines & Bounded Inspection (`client.rs`, `deadline.rs`, `cancellation.rs`, `limits.rs`, `inspector.rs`, `observation.rs`):** Uses `reqwest 0.13.5` (`rustls` + `http2` only, TLS >= 1.2 + SNI, `.redirect(Policy::none())`, `.no_proxy()`, `.retry(never())`, no cookies, no auto-decompression), a single shared monotonic `RunDeadline` (`2s` connect, `5s` per probe, `45s` run), cooperative `CancellationToken`, `65,536` B max streamed response body, HTTP/2 wire header limit `16,384` B + HTTP/1.1 count cap `64` / post-parse `16,384` B check, and pure strict JSON inspection emitting sanitized `ProbeObservation` records without raw secrets or untrusted bodies (`vs-core::evaluate` stays the sole verdict owner).

@@ -1,6 +1,6 @@
 # `verifystack` CLI (`apps/cli`)
 
-**Status:** `validate` and `verify --local` Implemented & Validated (`W02.4`); hosted `run` and `evidence export/verify` deferred to `W06`–`W07`.
+**Status:** `validate` and `verify --local` Implemented & Validated (`W02.4` core + `W03` centralized `vs-transport` hardening); hosted `run` and `evidence export/verify` deferred to `W06`–`W07`. `ExecutionProfile::ControlledPilot` remains fail-closed disabled pending `UD-07` and `W09`/`W11`.
 
 ## Commands
 

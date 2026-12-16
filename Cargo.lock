@@ -1992,11 +1992,17 @@ dependencies = [
 name = "vs-transport"
 version = "0.0.0"
 dependencies = [
+ "aws-lc-rs",
+ "proptest",
  "reqwest",
+ "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
+ "tokio-rustls",
+ "tracing",
  "url",
  "vs-core",
 ]

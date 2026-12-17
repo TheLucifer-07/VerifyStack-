@@ -9,10 +9,11 @@ Key security invariants enforced across the codebase:
 - **Target & egress safety:** Only operator-approved canonical HTTPS origins and exact `[A-Za-z0-9_-]+` path allowlists are permitted in hosted deployments; redirects are disabled (`ERROR`); internal/link-local addresses are blocked before connection establishment.
 - **No secret persistence or logging:** Raw actor credentials, bearer tokens, cookies, and target response bodies/headers are never persisted to PostgreSQL, emitted to logs, or included in exported evidence manifests.
 - **Control vs. execution separation:** The runner has no direct database credentials and cannot approve targets, assign final `PASS` verdicts, or sign evidence.
+- **Four-domain identity separation (`W04`):** Human (Cognito `token_use=access`), CI (`vs_ci_*` SHA-256 digests), internal Runner (`vs_run_*` SHA-256 digests), and synthetic Target Actor tokens (`synthetic-local-*`) are strictly isolated (`synthetic-local-*` tokens always return `401` on control API routes). Hosted `demo`/`pilot` startup fails closed whenever `ALLOW_LOCAL_AUTH_BYPASS=true`, valid HTTPS Cognito config is absent, or durable authorization persistence (`W05`) is unavailable.
 
 ## Supported Versions
 
-VerifyStack is currently in pre-release Phase 0 (`W01.1` repository foundation). No hosted service or released binaries exist yet.
+VerifyStack is currently in pre-release build (`W01`–`W04` implemented in-tree; `W05` PostgreSQL persistence pending). No hosted service or released production binaries are deployed.
 
 ## Reporting a Vulnerability
 

@@ -54,9 +54,16 @@ Every `tenant_isolation_get` verification executes a deterministic sequence (SDE
 
 Verdict precedence is strictly fail-closed (`ERROR` > pre-context `INCONCLUSIVE` > P3 `FAIL` > P3 `INCONCLUSIVE` > postcondition `INCONCLUSIVE` > `PASS` > `INCONCLUSIVE`), and `vs-api` recomputes the final verdict from sanitized observations.
 
-## 4. Persistence & Queue Model (Planned for W05)
+## 4. Identity, Authentication, RBAC & Scoped Credentials (`W04`)
 
-PostgreSQL 17 provides relational integrity, composite `(project_id, referenced_id)` foreign keys, immutable version rows (`rule_versions`, `target_versions`, `actor_versions`), bounded concurrency slots (`execution_slots` = 2 global, 1 per target), `FOR UPDATE SKIP LOCKED` claim transactions, attempt fencing, 15 s leases, 45 s run deadlines, and atomic terminal result writes.
+- **Four-Domain Separation (`apps/api/src/principal.rs`, `axum_app.rs`):** `AuthenticatedPrincipal` strictly separates `HumanPrincipal` (Cognito access tokens), `CiPrincipal` (`vs_ci_*`), and `RunnerPrincipal` (`vs_run_*`), while leaving Target Actor credentials statically unrepresentable (`synthetic-local-*` tokens always return `401`). `build_public_router` (`/v1/*`, `/healthz`, `/readyz`) and `build_internal_router` (`/internal/v1/*`) remain strictly separated.
+- **Cognito JWT/JWKS & SHA-256 Digest Credentials (`apps/api/src/{cognito, ci_auth, runner_auth}.rs`):** Validates asymmetric JWT signatures (`ES256`/`RS256`, no `jku`/`x5u`/`jwk`), `token_use == "access"`, `client_id`, `iss`, optional `aud`, `exp`/`nbf`/`iat`, and scopes against bounded HTTPS `rustls` JWKS caches (`65,536` B cap, `32` keys, `128`-entry unknown-`kid` cooldown). CI and runner credentials store only domain-separated SHA-256 digests (`subtle::ConstantTimeEq`).
+- **Project RBAC & Fail-Closed Hosted Startup (`apps/api/src/{rbac, config}.rs`):** Deny-by-default `Authorizer` enforces active org/project membership, resource ownership, and expiry over `AuthorizationRepository` (`InMemoryAuthRepository` restricted to tests/`local`; `ApiStartupConfig::validate` rejects `InMemoryTestOnly` or `ALLOW_LOCAL_AUTH_BYPASS=true` under `demo`/`pilot` with exit `13`).
+- **Scoped Runner Credential Providers (`apps/runner/src/`, `crates/transport/src/client.rs`):** `LocalSyntheticCredentialProvider` (`APP_ENV=local` only) and `AwsSecretsManagerCredentialProvider` (`aws-sdk-secretsmanager`, `5 s` timeout, `16,384` B JSON cap, strict ARN & `AWSCURRENT`/`version_id` checks, zero `AWSPREVIOUS` fallback) feed validated `RunCredentialBundle` -> `ExpectedIdentityPair` into `ProbeTransport::execute_verified_run_bound`, with post-probe `revalidate_snapshot` preventing `PASS` on mid-run rotation.
+
+## 5. Persistence & Queue Model (Planned for W05)
+
+PostgreSQL 17 provides relational integrity, composite `(project_id, referenced_id)` foreign keys, immutable version rows (`rule_versions`, `target_versions`, `actor_versions`), bounded concurrency slots (`execution_slots` = 2 global, 1 per target), `FOR UPDATE SKIP LOCKED` claim transactions, attempt fencing, 15 s leases, 45 s run deadlines, and atomic terminal result writes (replacing W04 `InMemoryAuthRepository`).
 
 ## Centralized Safe Transport & Bounded Response Inspection (`W03`)
 

@@ -105,6 +105,25 @@ pub fn compute_runner_token_digest(runner_id: &str, raw_token: &str) -> [u8; 32]
 pub struct RunnerAuthenticator;
 
 impl RunnerAuthenticator {
+    pub(crate) fn parse_runner_id(raw_token: &str) -> Result<RunnerId, AuthenticationError> {
+        if raw_token.len() > MAX_RUNNER_TOKEN_BYTES
+            || raw_token.trim() != raw_token
+            || raw_token.chars().any(char::is_control)
+        {
+            return Err(AuthenticationError::MalformedCredentials);
+        }
+        let Some(rest) = raw_token.strip_prefix(RUNNER_TOKEN_PREFIX) else {
+            return Err(AuthenticationError::WrongTokenPurpose);
+        };
+        let Some((runner_id_raw, secret_part)) = rest.split_once('.') else {
+            return Err(AuthenticationError::MalformedCredentials);
+        };
+        if secret_part.len() < 16 {
+            return Err(AuthenticationError::MalformedCredentials);
+        }
+        RunnerId::parse(runner_id_raw)
+    }
+
     pub fn authenticate(
         &self,
         raw_token: &str,

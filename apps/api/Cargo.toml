@@ -29,6 +29,10 @@ zeroize = { workspace = true }
 getrandom = { workspace = true }
 base64 = { workspace = true }
 
+sqlx = { workspace = true }
+uuid = { workspace = true }
+time = { workspace = true }
+
 [dev-dependencies]
 tower = { workspace = true }
 http-body-util = { workspace = true }

@@ -45,6 +45,9 @@ zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 subtle = "2.6.1"
 getrandom = "0.4.4"
 base64 = "0.23.1"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs-native-roots", "postgres", "uuid", "time", "json", "migrate"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

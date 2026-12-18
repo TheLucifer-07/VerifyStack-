@@ -148,6 +148,39 @@ impl CiTokenAuthenticator {
         }
     }
 
+    pub(crate) fn extract_and_check_rate_limit(
+        &self,
+        raw_token: &str,
+    ) -> Result<String, AuthenticationError> {
+        if raw_token.len() > MAX_CI_TOKEN_BYTES
+            || raw_token.trim() != raw_token
+            || raw_token.chars().any(char::is_control)
+        {
+            return Err(AuthenticationError::MalformedCredentials);
+        }
+        let Some(rest) = raw_token.strip_prefix(CI_TOKEN_PREFIX) else {
+            return Err(AuthenticationError::WrongTokenPurpose);
+        };
+        let Some((token_id, secret_part)) = rest.split_once('.') else {
+            return Err(AuthenticationError::MalformedCredentials);
+        };
+        if token_id.is_empty()
+            || token_id.len() > 64
+            || !token_id.bytes().all(|b| {
+                b.is_ascii_hexdigit() || b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+            })
+            || secret_part.len() < 16
+        {
+            return Err(AuthenticationError::MalformedCredentials);
+        }
+        self.check_rate_limit(token_id)?;
+        Ok(token_id.to_owned())
+    }
+
+    pub(crate) fn note_failure(&self, token_id: &str) {
+        self.record_failure(token_id);
+    }
+
     pub fn authenticate(
         &self,
         raw_token: &str,

@@ -91,12 +91,22 @@ impl ApiStartupConfig {
         let cognito_client_id = read_optional(&mut lookup, "COGNITO_CLIENT_ID")?;
         let runner_auth_secret_ref = read_optional(&mut lookup, "RUNNER_AUTH_SECRET_REF")?;
 
+        let has_database_url = read_optional(&mut lookup, "DATABASE_URL")?.is_some();
         let persistence_mode = match app_env {
-            ApiAppEnv::Local => AuthPersistenceMode::InMemoryTestOnly,
+            ApiAppEnv::Local => {
+                if has_database_url {
+                    AuthPersistenceMode::PersistentDatabaseBacked
+                } else {
+                    AuthPersistenceMode::InMemoryTestOnly
+                }
+            }
             ApiAppEnv::Demo | ApiAppEnv::Pilot => {
-                // W04 intentionally has no PostgreSQL/SQLx persistence yet (`W05`); hosted
-                // configuration MUST therefore fail closed unless an explicit persistent repository is supplied.
-                AuthPersistenceMode::InMemoryTestOnly
+                if has_database_url {
+                    AuthPersistenceMode::PersistentDatabaseBacked
+                } else {
+                    // Fail closed when hosted startup lacks persistent PostgreSQL configuration (`T23`).
+                    AuthPersistenceMode::InMemoryTestOnly
+                }
             }
         };
 

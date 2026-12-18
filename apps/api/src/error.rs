@@ -151,6 +151,43 @@ pub enum StartupConfigError {
 
     #[error("public and internal listeners must use distinct bindings")]
     ListenerCollision,
+
+    #[error("invalid database startup configuration: {0}")]
+    InvalidDatabaseConfig(String),
+}
+
+/// Sanitized persistence layer error (never exposes SQL text, passwords, URLs, or secrets).
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum DatabaseError {
+    #[error("database configuration invalid: {0}")]
+    InvalidConfig(&'static str),
+
+    #[error("database connection or pool unavailable")]
+    Unavailable,
+
+    #[error("database query timed out")]
+    Timeout,
+
+    #[error("cross-tenant or relational integrity constraint violation")]
+    IntegrityViolation,
+
+    #[error("resource or idempotency conflict: {0}")]
+    Conflict(&'static str),
+
+    #[error("requested persistence record was not found")]
+    NotFound,
+
+    #[error("database operation denied by role or row-level security")]
+    PermissionDenied,
+
+    #[error("queued run capacity exceeded")]
+    QueueCapacityExceeded,
+
+    #[error("persistence input rejected: {0}")]
+    Validation(&'static str),
+
+    #[error("database migration failed")]
+    MigrationFailed,
 }
 
 #[derive(Serialize)]
@@ -170,6 +207,24 @@ pub enum ApiError {
 
     #[error("invalid request payload")]
     BadRequest(&'static str),
+
+    #[error("conflict: {0}")]
+    Conflict(&'static str),
+
+    #[error("request payload exceeds bounded limit")]
+    PayloadTooLarge(&'static str),
+
+    #[error("validation failed: {0}")]
+    Unprocessable(&'static str),
+
+    #[error("too many requests: {0}")]
+    TooManyRequests(&'static str),
+
+    #[error("resource not found")]
+    NotFound,
+
+    #[error("{0}")]
+    Database(#[from] DatabaseError),
 }
 
 impl IntoResponse for ApiError {
@@ -205,6 +260,83 @@ impl IntoResponse for ApiError {
                     message: msg,
                 };
                 (StatusCode::BAD_REQUEST, Json(body)).into_response()
+            }
+            Self::Conflict(msg) => {
+                let body = ErrorBody {
+                    code: "CONFLICT",
+                    message: msg,
+                };
+                (StatusCode::CONFLICT, Json(body)).into_response()
+            }
+            Self::PayloadTooLarge(msg) => {
+                let body = ErrorBody {
+                    code: "PAYLOAD_TOO_LARGE",
+                    message: msg,
+                };
+                (StatusCode::PAYLOAD_TOO_LARGE, Json(body)).into_response()
+            }
+            Self::Unprocessable(msg) => {
+                let body = ErrorBody {
+                    code: "UNPROCESSABLE_ENTITY",
+                    message: msg,
+                };
+                (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response()
+            }
+            Self::TooManyRequests(msg) => {
+                let body = ErrorBody {
+                    code: "RATE_OR_QUEUE_LIMIT_EXCEEDED",
+                    message: msg,
+                };
+                (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response()
+            }
+            Self::NotFound => {
+                let body = ErrorBody {
+                    code: "RESOURCE_NOT_FOUND",
+                    message: "resource not found",
+                };
+                (StatusCode::NOT_FOUND, Json(body)).into_response()
+            }
+            Self::Database(err) => {
+                let (status, code, message) = match err {
+                    DatabaseError::Unavailable => (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "DB_UNAVAILABLE",
+                        "database service unavailable",
+                    ),
+                    DatabaseError::Timeout => (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "DB_TIMEOUT",
+                        "database operation timed out",
+                    ),
+                    DatabaseError::Conflict(msg) => (StatusCode::CONFLICT, "DB_CONFLICT", msg),
+                    DatabaseError::QueueCapacityExceeded => (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "QUEUE_CAPACITY_EXCEEDED",
+                        "maximum queued runs exceeded",
+                    ),
+                    DatabaseError::NotFound => (
+                        StatusCode::NOT_FOUND,
+                        "RESOURCE_NOT_FOUND",
+                        "resource not found",
+                    ),
+                    DatabaseError::PermissionDenied => (
+                        StatusCode::FORBIDDEN,
+                        "DB_PERMISSION_DENIED",
+                        "operation not permitted",
+                    ),
+                    DatabaseError::IntegrityViolation | DatabaseError::Validation(_) => (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "DB_VALIDATION_OR_INTEGRITY",
+                        "request violates persistence constraints",
+                    ),
+                    DatabaseError::InvalidConfig(_) | DatabaseError::MigrationFailed => (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "DB_INTERNAL_ERROR",
+                        "persistence configuration failure",
+                    ),
+                };
+                let body = ErrorBody { code, message };
+                (status, Json(body)).into_response()
             }
         }
     }

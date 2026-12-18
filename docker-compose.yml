@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: verifystack-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-verifystack}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_LOCAL_ONLY}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - verifystack_pgdata:/var/lib/postgresql/data
+      - ./database/bootstrap:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-verifystack}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  fixture:
+    image: rust:1.86-alpine
+    profiles: ["fixture"]
+    working_dir: /workspace
+    volumes:
+      - .:/workspace:ro
+    environment:
+      APP_ENV: local
+      DEMO_API_MODE: ${DEMO_API_MODE:-secure}
+      DEMO_API_CONTEXT_FAULT: ${DEMO_API_CONTEXT_FAULT:-none}
+      DEMO_API_BIND: 0.0.0.0:8081
+      DEMO_API_OWNER_TOKEN: ${DEMO_API_OWNER_TOKEN:-synthetic-local-owner-placeholder}
+      DEMO_API_CHALLENGER_TOKEN: ${DEMO_API_CHALLENGER_TOKEN:-synthetic-local-challenger-placeholder}
+    ports:
+      - "127.0.0.1:8081:8081"
+    command: ["sh", "-c", "echo 'Run cargo run -p demo-api locally or build image in W08'"]
+
+volumes:
+  verifystack_pgdata:
+    name: verifystack_pgdata

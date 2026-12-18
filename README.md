@@ -2,7 +2,7 @@
 
 **VerifyStack** is a continuous application authorization guarantee verification platform that turns explicit cross-tenant authorization contracts into deterministic, context-validated, release-bound verification evidence.
 
-> **Project status:** `W01` and `W02` (`W02.1`–`W02.4`) are implemented and validated locally. The pure verification core (`vs-core`), RFC 8785 rule canonicalization/hashing (`vs-evidence`), restricted local fixture transport (`vs-transport`), `verifystack` local CLI (`validate` / `verify --local`), and synthetic fixture oracle (`demo-api`) are operational. Production transport hardening (`W03`), hosted auth (`W04`), PostgreSQL persistence (`W05`), evidence export/signing (`W06`/`W11`), React dashboard (`W07`), CI gates (`W08`), and AWS IaC (`W09`) remain **pending**.
+> **Project status:** `W01`–`W05` (`W05.1`–`W05.4`) are implemented and validated against both **live Supabase PostgreSQL `17.12`** (Session Pooler `verify-full` TLS, custom least-privilege `vs_api_runtime` / `vs_migrator` roles, migrations `0001`–`0009`, `FORCE RLS`, and seed data applied) and isolated local PostgreSQL `18.6` (`pg_dump`/`pg_restore`, failover/concurrency stress). Pure verification core (`vs-core`), RFC 8785 rule canonicalization/hashing (`vs-evidence`), restricted local/hosted transport (`vs-transport`), `verifystack` local CLI, synthetic fixture oracle (`demo-api`), Cognito/CI/Runner auth (`vs-api` + `vs-runner`), and PostgreSQL persistence (`vs-api`, defaulting to Supabase with zero local-only fallback) are operational. Evidence export/signing (`W06`/`W11`), React dashboard (`W07`), CI gates (`W08`), and AWS RDS/IaC (`W09`) remain **pending**.
 
 ## Quick Local CLI Usage (`W02.4`)
 

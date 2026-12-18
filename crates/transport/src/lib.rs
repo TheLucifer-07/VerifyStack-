@@ -15,8 +15,8 @@ pub mod target;
 
 pub use cancellation::{CancellationSource, CancellationToken};
 pub use client::{
-    is_disallowed_redirect, ActorCredentials, ProbeMethod, ProbeTransport, ProbeTransportConfig,
-    TlsTrustConfig, TransportMetrics,
+    is_disallowed_redirect, ActorCredentials, ExpectedIdentityPair, ProbeMethod, ProbeTransport,
+    ProbeTransportConfig, TlsTrustConfig, TransportMetrics,
 };
 pub use deadline::RunDeadline;
 pub use destination::{

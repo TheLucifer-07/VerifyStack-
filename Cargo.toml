@@ -37,6 +37,17 @@ clap = { version = "4.6.10", features = ["derive"] }
 proptest = "1.12.0"
 tower = { version = "0.5.3", features = ["util"] }
 http-body-util = "0.1.5"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
+aws-sdk-secretsmanager = { version = "1.133.0", features = ["behavior-version-latest"] }
+aws-config = { version = "1.15.0", default-features = false, features = ["default-https-client", "rt-tokio", "behavior-version-latest"] }
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm", "alloc"] }
+zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
+subtle = "2.6.1"
+getrandom = "0.4.4"
+base64 = "0.23.1"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs-native-roots", "postgres", "uuid", "time", "json", "migrate"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

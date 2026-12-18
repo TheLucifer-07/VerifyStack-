@@ -1,14 +1,30 @@
-//! VerifyStack control plane API (`vs-api`).
+//! VerifyStack control plane binary (`vs-api`).
 //!
-//! Scaffolded in W01.1. Axum HTTP server, Cognito/CI/runner authentication,
-//! PostgreSQL persistence, job scheduling, lease management, and verdict
-//! recomputation will be implemented in W04–W07 per `docs/VerifyStack_SDE_v2.0.md`.
+//! Validates W04/W05 hosted/local startup configuration invariants (`T23`: fails closed when
+//! hosted mode lacks persistent PostgreSQL configuration, `verify-full` TLS, or HTTPS Cognito).
 
-fn main() {
-    eprintln!(
-        "vs-api scaffold only (W01.1); control plane not yet implemented (core={}, evidence={}, rule_kind={})",
-        vs_core::CRATE_ROLE,
-        vs_evidence::CRATE_ROLE,
-        vs_core::SUPPORTED_RULE_KIND,
-    );
+use std::process::ExitCode;
+
+use vs_api::{ApiFullStartupConfig, CRATE_ROLE};
+
+fn main() -> ExitCode {
+    match ApiFullStartupConfig::from_lookup(|k| std::env::var(k)) {
+        Ok(cfg) => {
+            eprintln!(
+                "vs-api initialized (role={CRATE_ROLE}, env={}, core={}, evidence={}, public_bind={}, internal_bind={}, db={} ({}))",
+                cfg.api.app_env.as_str(),
+                vs_core::CRATE_ROLE,
+                vs_evidence::CRATE_ROLE,
+                cfg.api.public_bind,
+                cfg.api.internal_bind,
+                cfg.db.profile.as_str(),
+                cfg.db.database_url.redacted(),
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("vs-api startup failed closed: {err}");
+            ExitCode::from(13)
+        }
+    }
 }

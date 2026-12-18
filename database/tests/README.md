@@ -1,0 +1,7 @@
+# Database Test Strategy (`database/tests/`)
+
+Real PostgreSQL integration, Row-Level Security (RLS), role-privilege, TLS `verify-full`, concurrency, worker recovery, and backup/restore tests live in Rust SQLx suites under `apps/api/tests/`:
+
+- `apps/api/tests/postgres_schema_and_rls.rs` — Schema & composite FK integrity, immutability triggers, state-machine triggers, forced RLS isolation across projects/orgs, restricted `vs_api_runtime` privileges, connection-pool local-context non-leakage, transaction rollback clearing, and remote `verify-full` TLS certificate verification tests.
+- `apps/api/tests/postgres_queue_and_concurrency.rs` — Concurrent idempotent run submissions (`409` conflict on changed body), multi-runner `FOR UPDATE SKIP LOCKED` job claim, global (`2`) and per-target (`1` across versions) execution slot enforcement, queue cap (`50`), heartbeat vs sweeper races, completion vs revocation/expiry/stale attempt (`409`), DB failure rollback without partial `PASS`, atomic observation + `run_results` persistence, and W02 evaluator authority (`30/30` secure + `30/30` vulnerable).
+- `apps/api/tests/postgres_common/mod.rs` — Spawns an isolated ephemeral PostgreSQL cluster (`initdb` + `pg_ctl` on `127.0.0.1` ephemeral port) when `VERIFYSTACK_TEST_ADMIN_URL` is not provided, bootstraps restricted `vs_schema_owner` / `vs_migrator` / `vs_api_runtime` / `vs_retention` roles, executes `database/migrations/`, and tears down cleanly without touching any shared database.

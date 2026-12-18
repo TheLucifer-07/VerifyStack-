@@ -16,6 +16,7 @@ demo-api/node_modules/
 .env
 .env.*
 !.env.example
+.secrets/
 
 # OpenTofu / Terraform
 **/.terraform/

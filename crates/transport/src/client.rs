@@ -71,6 +71,26 @@ pub enum TlsTrustConfig {
     CustomTestRoots(Vec<Certificate>),
 }
 
+/// Expected trusted subject and tenant bindings enforced before executing probes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedIdentityPair {
+    pub owner_subject: String,
+    pub owner_tenant: String,
+    pub challenger_subject: String,
+    pub challenger_tenant: String,
+}
+
+impl ExpectedIdentityPair {
+    /// Returns `true` when an observed `ContextSnapshot` matches both trusted actors' subjects and tenants.
+    pub fn matches_snapshot(&self, snap: &vs_core::ContextSnapshot) -> bool {
+        snap.verified_trusted_source
+            && snap.owner.subject == self.owner_subject
+            && snap.owner.tenant_id == self.owner_tenant
+            && snap.challenger.subject == self.challenger_subject
+            && snap.challenger.tenant_id == self.challenger_tenant
+    }
+}
+
 /// Pair of actor bearer secrets bound strictly to an approved origin.
 #[derive(Debug, Clone)]
 pub struct ActorCredentials {
@@ -573,7 +593,32 @@ impl ProbeTransport {
         identity_context_path: &RelativePath,
         cancel: &CancellationToken,
     ) -> RunObservations {
-        let attempt_id = "w03-run-0001".to_owned();
+        self.execute_verified_run_bound(
+            approved_target,
+            plan,
+            creds,
+            identity_context_path,
+            None,
+            "w03-run-0001",
+            cancel,
+        )
+        .await
+    }
+
+    /// Executes the verified five-probe protocol while strictly verifying context responses against
+    /// trusted actor identity bindings (`ExpectedIdentityPair`) and an explicit attempt ID.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn execute_verified_run_bound(
+        &self,
+        approved_target: &ApprovedTarget,
+        plan: &ExecutionPlan,
+        creds: &ActorCredentials,
+        identity_context_path: &RelativePath,
+        expected_identities: Option<&ExpectedIdentityPair>,
+        attempt_id: &str,
+        cancel: &CancellationToken,
+    ) -> RunObservations {
+        let attempt_id = attempt_id.to_owned();
 
         if self.policy.validate_runtime_gate(self.app_env).is_err()
             || self.policy.check_origin(approved_target.origin()).is_err()
@@ -614,8 +659,12 @@ impl ProbeTransport {
             .await
         {
             Ok(Some(snapshot)) => {
-                let valid = snapshot.is_valid_for(plan);
-                context.pre = Some(snapshot);
+                let id_matches =
+                    expected_identities.is_none_or(|exp| exp.matches_snapshot(&snapshot));
+                let valid = id_matches && snapshot.is_valid_for(plan);
+                if id_matches {
+                    context.pre = Some(snapshot);
+                }
                 valid
             }
             Ok(None) => false,

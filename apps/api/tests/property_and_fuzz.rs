@@ -1,15 +1,17 @@
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use jsonwebtoken::Algorithm;
 use proptest::prelude::*;
 use vs_api::{
     compute_ci_token_digest, parse_and_validate_jwks, ApprovalContext, AttemptScope,
     AuthenticatedPrincipal, AuthenticationError, Authorizer, CiOperationScope, CiPrincipal,
-    CiTokenAuthRecord, CiTokenAuthenticator, CognitoJwtVerifier, HumanPrincipal,
-    InMemoryAuthRepository, OpaqueApiSecret, OrgMembershipRecord, OrganizationScope, Permission,
-    ProjectMembershipRecord, ProjectScope, RecordStatus, ResourceOwnershipRecord, Role,
-    RunnerAuthRecord, RunnerAuthenticator, RunnerId, RunnerOperationScope, RunnerPrincipal,
-    TargetApprovalRecord, TargetId, UserRecord, MAX_JWKS_BODY_BYTES, MAX_JWKS_KEYS,
+    CiTokenAuthRecord, CiTokenAuthenticator, CognitoJwtVerifier, DbConfig, DbProfile, DbSslMode,
+    HumanPrincipal, InMemoryAuthRepository, OpaqueApiSecret, OrgMembershipRecord,
+    OrganizationScope, Permission, ProjectMembershipRecord, ProjectScope, RecordStatus,
+    ResourceOwnershipRecord, Role, RunnerAuthRecord, RunnerAuthenticator, RunnerId,
+    RunnerOperationScope, RunnerPrincipal, SecretDbUrl, TargetApprovalRecord, TargetId, UserRecord,
+    MAX_JWKS_BODY_BYTES, MAX_JWKS_KEYS,
 };
 
 fn all_perms() -> [Permission; 12] {
@@ -313,5 +315,84 @@ fn fuzz_api_auth_jwks_and_token_parsers_bounded_deterministic() {
         if i % 1000 == 0 {
             assert!(i < 10_000);
         }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1_000))]
+
+    #[test]
+    fn prop_secret_db_url_always_redacts_password_in_debug_and_display(
+        pw in "[A-Za-z0-9._~!-]{6,32}",
+        host in "(db\\.example\\.com|127\\.0\\.0\\.1|rds\\.internal)",
+    ) {
+        let raw = format!("postgres://vs_api_runtime:{pw}@{host}:5432/verifystack");
+        let parsed = SecretDbUrl::parse(&raw).unwrap_or_else(|e| panic!("{e}"));
+        let dbg = format!("{parsed:?}");
+        let disp = format!("{parsed}");
+        prop_assert!(!dbg.contains(&pw));
+        prop_assert!(!disp.contains(&pw));
+        prop_assert!(disp.contains("[REDACTED]"));
+
+        // Percent-encoded reserved characters (like '@' and '#') also redact cleanly.
+        let encoded_raw = format!("postgres://vs_api_runtime:pw%40%23{pw}@{host}:5432/verifystack");
+        let encoded_parsed = SecretDbUrl::parse(&encoded_raw).unwrap_or_else(|e| panic!("{e}"));
+        let enc_dbg = format!("{encoded_parsed:?}");
+        let enc_disp = format!("{encoded_parsed}");
+        prop_assert!(!enc_dbg.contains(&pw));
+        prop_assert!(!enc_disp.contains(&pw));
+    }
+
+    #[test]
+    fn prop_hosted_db_profiles_fail_closed_without_verify_full(
+        is_rds in proptest::bool::ANY,
+        ssl in prop_oneof![Just(DbSslMode::Disable), Just(DbSslMode::Require), Just(DbSslMode::VerifyCa)],
+    ) {
+        let cfg = DbConfig {
+            app_env: if is_rds { vs_api::ApiAppEnv::Demo } else { vs_api::ApiAppEnv::Local },
+            profile: if is_rds { DbProfile::Rds } else { DbProfile::Supabase },
+            database_url: SecretDbUrl::parse("postgres://vs_api_runtime:pw@db.example.com:5432/postgres")
+                .unwrap_or_else(|e| panic!("{e}")),
+            migration_database_url: None,
+            ssl_mode: ssl,
+            ssl_root_cert_path: None,
+            max_connections: 5,
+            min_connections: 0,
+            acquire_timeout: Duration::from_secs(5),
+            connect_timeout: Duration::from_secs(5),
+            statement_timeout_ms: 5_000,
+            lock_timeout_ms: 2_000,
+            idle_in_transaction_timeout_ms: 10_000,
+        };
+        prop_assert!(cfg.validate().is_err());
+    }
+}
+
+#[test]
+fn fuzz_db_url_and_complete_job_json_parsers_bounded_deterministic() {
+    struct SplitMix64(u64);
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn bytes(&mut self, max_len: usize) -> Vec<u8> {
+            let len = (self.next_u64() as usize) % (max_len + 1);
+            (0..len).map(|_| self.next_u64() as u8).collect()
+        }
+    }
+
+    let mut rng = SplitMix64(0x56_45_52_49_46_59_05);
+    for _ in 0..5_000 {
+        let b = rng.bytes(512);
+        let s = String::from_utf8_lossy(&b);
+        let _ = SecretDbUrl::parse(&s);
+        let _ = DbProfile::parse(&s);
+        let _ = DbSslMode::parse(&s);
+        let _ = serde_json::from_slice::<vs_api::CreateRunRequest>(&b);
+        let _ = serde_json::from_slice::<vs_api::CompleteJobRequest>(&b);
     }
 }

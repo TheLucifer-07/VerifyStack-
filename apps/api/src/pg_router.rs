@@ -17,8 +17,9 @@ use crate::error::{ApiError, AuthenticationError};
 use crate::pg_auth::PgAuthorizationBackend;
 use crate::principal::{AuthenticatedPrincipal, HumanPrincipal, RunnerPrincipal};
 use crate::queue::{
-    ClaimedJob, CompleteJobRequest, CompleteJobResponse, CreateRunRequest, HeartbeatRequest,
-    HeartbeatResponse, PgQueueService, RunDetail, RunListPage, RunSummary,
+    AuditListPage, ClaimedJob, CompleteJobRequest, CompleteJobResponse, CreateRunRequest,
+    DashboardSummary, HeartbeatRequest, HeartbeatResponse, PgQueueService, ProjectListPage,
+    RunDetail, RunListPage, RunResultSummary, RunSummary,
 };
 use crate::runner_auth::RUNNER_TOKEN_PREFIX;
 
@@ -135,6 +136,13 @@ struct PgHealthResponse {
 pub struct ListRunsQuery {
     pub cursor: Option<String>,
     pub limit: Option<i64>,
+    pub state: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CursorQuery {
+    pub cursor: Option<String>,
+    pub limit: Option<i64>,
 }
 
 /// Public control-plane Axum router backed by PostgreSQL + RLS (`healthz`, `readyz`, `/v1/*`).
@@ -142,11 +150,22 @@ pub fn build_pg_public_router(state: PgApiState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .route("/v1/orgs/{org_id}/projects", get(list_org_projects_handler))
+        .route("/v1/orgs/{org_id}/summary", get(org_summary_handler))
         .route(
             "/v1/projects/{project_id}/runs",
             post(create_run_handler).get(list_runs_handler),
         )
+        .route(
+            "/v1/projects/{project_id}/summary",
+            get(project_summary_handler),
+        )
+        .route(
+            "/v1/projects/{project_id}/audit-events",
+            get(list_audit_events_handler),
+        )
         .route("/v1/runs/{run_id}", get(get_run_handler))
+        .route("/v1/runs/{run_id}/evidence", get(get_run_evidence_handler))
         .with_state(state)
 }
 
@@ -211,11 +230,13 @@ async fn list_runs_handler(
     let now = (state.now_epoch_fn)();
     let page = state
         .queue
-        .list_project_runs(
+        .list_project_runs_filtered(
             &principal,
             project_id,
+            query.state.as_deref(),
             query.cursor.as_deref(),
             query.limit,
+            false,
             now,
         )
         .await?;
@@ -230,6 +251,84 @@ async fn get_run_handler(
     let now = (state.now_epoch_fn)();
     let detail = state.queue.get_run_detail(&principal, run_id, now).await?;
     Ok(Json(detail))
+}
+
+async fn get_run_evidence_handler(
+    State(state): State<PgApiState>,
+    PgHumanOrCi(principal): PgHumanOrCi,
+    Path(run_id): Path<Uuid>,
+) -> Result<Json<RunResultSummary>, ApiError> {
+    let now = (state.now_epoch_fn)();
+    let ev = state
+        .queue
+        .get_run_evidence(&principal, run_id, false, now)
+        .await?;
+    Ok(Json(ev))
+}
+
+async fn project_summary_handler(
+    State(state): State<PgApiState>,
+    PgHumanOrCi(principal): PgHumanOrCi,
+    Path(project_id): Path<Uuid>,
+) -> Result<Json<DashboardSummary>, ApiError> {
+    let now = (state.now_epoch_fn)();
+    let summary = state
+        .queue
+        .get_project_dashboard_summary(&principal, project_id, false, now)
+        .await?;
+    Ok(Json(summary))
+}
+
+async fn list_audit_events_handler(
+    State(state): State<PgApiState>,
+    PgHumanOrCi(principal): PgHumanOrCi,
+    Path(project_id): Path<Uuid>,
+    Query(query): Query<CursorQuery>,
+) -> Result<Json<AuditListPage>, ApiError> {
+    let now = (state.now_epoch_fn)();
+    let page = state
+        .queue
+        .list_project_audit_events(
+            &principal,
+            project_id,
+            query.cursor.as_deref(),
+            query.limit,
+            false,
+            now,
+        )
+        .await?;
+    Ok(Json(page))
+}
+
+async fn org_summary_handler(
+    State(state): State<PgApiState>,
+    PgHumanOnly(human): PgHumanOnly,
+    Path(org_id): Path<Uuid>,
+) -> Result<Json<DashboardSummary>, ApiError> {
+    let summary = state
+        .queue
+        .get_org_dashboard_summary(&AuthenticatedPrincipal::Human(human), org_id, false)
+        .await?;
+    Ok(Json(summary))
+}
+
+async fn list_org_projects_handler(
+    State(state): State<PgApiState>,
+    PgHumanOnly(human): PgHumanOnly,
+    Path(org_id): Path<Uuid>,
+    Query(query): Query<CursorQuery>,
+) -> Result<Json<ProjectListPage>, ApiError> {
+    let page = state
+        .queue
+        .list_org_projects(
+            &AuthenticatedPrincipal::Human(human),
+            org_id,
+            query.cursor.as_deref(),
+            query.limit,
+            false,
+        )
+        .await?;
+    Ok(Json(page))
 }
 
 async fn claim_job_handler(

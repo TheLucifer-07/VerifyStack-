@@ -43,6 +43,10 @@ pub enum PgTxScope<'a> {
         org_id: Option<Uuid>,
         project_id: Option<Uuid>,
     },
+    OrgRead {
+        org_id: Uuid,
+        user_id: Uuid,
+    },
     Sweeper,
 }
 
@@ -148,6 +152,12 @@ impl PgTxContext {
                 if let Some(v) = project_id {
                     set_local(tx, "verifystack.project_id", &v.to_string()).await?;
                 }
+            }
+            PgTxScope::OrgRead { org_id, user_id } => {
+                set_local(tx, "verifystack.tx_scope", "org_read").await?;
+                set_local(tx, "verifystack.principal_kind", "human").await?;
+                set_local(tx, "verifystack.org_id", &org_id.to_string()).await?;
+                set_local(tx, "verifystack.user_id", &user_id.to_string()).await?;
             }
             PgTxScope::Sweeper => {
                 set_local(tx, "verifystack.tx_scope", "sweeper").await?;
@@ -749,6 +759,46 @@ impl PgAuthorizationBackend {
 
         let _ = tx.commit().await;
         Ok(org_opt)
+    }
+
+    /// Resolves & authorizes a human principal for read-only org-scoped queries (`OrgRead`).
+    pub async fn authorize_org_read(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        org_id: Uuid,
+    ) -> Result<Uuid, AuthorizationError> {
+        let AuthenticatedPrincipal::Human(human) = principal else {
+            return Err(AuthorizationError::Forbidden);
+        };
+        let user_id = self
+            .verify_human_active(human)
+            .await
+            .map_err(|_| AuthorizationError::Forbidden)?;
+
+        let mut tx = PgTxContext::begin(&self.pool, PgTxScope::OrgRead { org_id, user_id })
+            .await
+            .map_err(|_| AuthorizationError::RepositoryUnavailable)?;
+
+        let member_ok: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1
+                FROM verifystack.organizations o
+                WHERE o.id = $1
+                  AND o.status = 'active'
+                  AND verifystack.is_org_member(o.id, $2)
+            )",
+        )
+        .bind(org_id)
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| AuthorizationError::RepositoryUnavailable)?;
+
+        let _ = tx.commit().await;
+        if !member_ok {
+            return Err(AuthorizationError::Forbidden);
+        }
+        Ok(user_id)
     }
 
     /// Checks whether a given user status + membership + project membership remain active.

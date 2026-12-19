@@ -18,6 +18,7 @@ use vs_api::{
 #[path = "../common/mod.rs"]
 pub mod jwt_common;
 
+#[allow(unused_imports)]
 pub use jwt_common::{
     default_test_cognito_config, EphemeralJwtKey, MockJwksSource, TestCognitoClaims,
 };

@@ -83,6 +83,53 @@ pub struct RunListPage {
     pub next_cursor: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectListItem {
+    pub project_id: Uuid,
+    pub org_id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub status: String,
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectListPage {
+    pub items: Vec<ProjectListItem>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DashboardSummary {
+    pub scope_id: Uuid,
+    pub total_runs: i64,
+    pub pass_count: i64,
+    pub fail_count: i64,
+    pub inconclusive_count: i64,
+    pub error_count: i64,
+    pub queued_count: i64,
+    pub running_count: i64,
+    pub last_run_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditEventItem {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub project_id: Option<Uuid>,
+    pub actor_ref: String,
+    pub action: String,
+    pub object_ref: String,
+    pub metadata_json: Value,
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditListPage {
+    pub items: Vec<AuditEventItem>,
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClaimedJob {
     pub run_id: Uuid,
@@ -439,12 +486,37 @@ impl PgQueueService {
     }
 
     /// Cursor-paginated project run history (`(created_at DESC, id DESC)`, bounded `limit <= 100`).
+    /// Excludes synthetic runs (`is_synthetic = false`) from default production queries.
     pub async fn list_project_runs(
         &self,
         principal: &AuthenticatedPrincipal,
         project_id: Uuid,
         cursor: Option<&str>,
         limit: Option<i64>,
+        now_epoch_secs: u64,
+    ) -> Result<RunListPage, ApiError> {
+        self.list_project_runs_filtered(
+            principal,
+            project_id,
+            None,
+            cursor,
+            limit,
+            false,
+            now_epoch_secs,
+        )
+        .await
+    }
+
+    /// Cursor-paginated project run history with optional state filter and explicit synthetic flag.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn list_project_runs_filtered(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        project_id: Uuid,
+        state_filter: Option<&str>,
+        cursor: Option<&str>,
+        limit: Option<i64>,
+        include_synthetic: bool,
         now_epoch_secs: u64,
     ) -> Result<RunListPage, ApiError> {
         let org_uuid = self
@@ -474,6 +546,17 @@ impl PgQueueService {
             )
             .await?;
 
+        let state_norm = match state_filter {
+            Some(s) if !s.trim().is_empty() => {
+                let up = s.trim().to_ascii_uppercase();
+                match up.as_str() {
+                    "QUEUED" | "RUNNING" | "PASS" | "FAIL" | "INCONCLUSIVE" | "ERROR" => Some(up),
+                    _ => return Err(ApiError::BadRequest("unsupported state filter")),
+                }
+            }
+            _ => None,
+        };
+
         let bounded_limit = limit.unwrap_or(20).clamp(1, MAX_PAGE_LIMIT);
         let parsed_cursor = match cursor {
             Some(c) if !c.trim().is_empty() => Some(decode_cursor(c)?),
@@ -491,36 +574,81 @@ impl PgQueueService {
         )
         .await?;
 
-        let rows = match parsed_cursor {
-            Some((cursor_ts, cursor_id)) => {
+        let rows = match (parsed_cursor, state_norm) {
+            (Some((cursor_ts, cursor_id)), Some(st)) => {
                 sqlx::query(
                     "SELECT id, org_id, project_id, rule_version_id, target_version_id,
                             deployment_id, state::text AS state, attempt_id, terminal_reason,
                             created_at, queue_expires_at, lease_expires_at, deadline_at, terminal_at
                      FROM verifystack.runs
                      WHERE project_id = $1
-                       AND (created_at, id) < ($2, $3)
+                       AND state = $2::verifystack.run_state
+                       AND ($3 OR is_synthetic = false)
+                       AND (created_at, id) < ($4, $5)
                      ORDER BY created_at DESC, id DESC
-                     LIMIT $4",
+                     LIMIT $6",
                 )
                 .bind(project_id)
+                .bind(st)
+                .bind(include_synthetic)
                 .bind(cursor_ts)
                 .bind(cursor_id)
                 .bind(bounded_limit + 1)
                 .fetch_all(&mut *tx)
                 .await
             }
-            None => {
+            (None, Some(st)) => {
                 sqlx::query(
                     "SELECT id, org_id, project_id, rule_version_id, target_version_id,
                             deployment_id, state::text AS state, attempt_id, terminal_reason,
                             created_at, queue_expires_at, lease_expires_at, deadline_at, terminal_at
                      FROM verifystack.runs
                      WHERE project_id = $1
+                       AND state = $2::verifystack.run_state
+                       AND ($3 OR is_synthetic = false)
                      ORDER BY created_at DESC, id DESC
-                     LIMIT $2",
+                     LIMIT $4",
                 )
                 .bind(project_id)
+                .bind(st)
+                .bind(include_synthetic)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+            (Some((cursor_ts, cursor_id)), None) => {
+                sqlx::query(
+                    "SELECT id, org_id, project_id, rule_version_id, target_version_id,
+                            deployment_id, state::text AS state, attempt_id, terminal_reason,
+                            created_at, queue_expires_at, lease_expires_at, deadline_at, terminal_at
+                     FROM verifystack.runs
+                     WHERE project_id = $1
+                       AND ($2 OR is_synthetic = false)
+                       AND (created_at, id) < ($3, $4)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $5",
+                )
+                .bind(project_id)
+                .bind(include_synthetic)
+                .bind(cursor_ts)
+                .bind(cursor_id)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+            (None, None) => {
+                sqlx::query(
+                    "SELECT id, org_id, project_id, rule_version_id, target_version_id,
+                            deployment_id, state::text AS state, attempt_id, terminal_reason,
+                            created_at, queue_expires_at, lease_expires_at, deadline_at, terminal_at
+                     FROM verifystack.runs
+                     WHERE project_id = $1
+                       AND ($2 OR is_synthetic = false)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $3",
+                )
+                .bind(project_id)
+                .bind(include_synthetic)
                 .bind(bounded_limit + 1)
                 .fetch_all(&mut *tx)
                 .await
@@ -658,6 +786,396 @@ impl PgQueueService {
         })
     }
 
+    /// Reads bounded evidence record (`run_results`) for an authorized run.
+    pub async fn get_run_evidence(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        run_id: Uuid,
+        include_synthetic: bool,
+        now_epoch_secs: u64,
+    ) -> Result<RunResultSummary, ApiError> {
+        let meta = self
+            .resolve_run_scope(run_id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let org_scope =
+            OrganizationScope::parse(&meta.0.to_string()).map_err(|_| ApiError::NotFound)?;
+        let project_scope =
+            ProjectScope::parse(&meta.1.to_string()).map_err(|_| ApiError::NotFound)?;
+
+        let authz = self
+            .auth
+            .authorize_project_action(
+                principal,
+                Permission::ReadAuthorizedResults,
+                &ApprovalContext {
+                    org_id: org_scope,
+                    project_id: project_scope,
+                    resource_id: None,
+                    target_id: None,
+                    attempt_id: None,
+                    now_epoch_secs,
+                },
+            )
+            .await?;
+
+        let mut tx = PgTxContext::begin(
+            &self.pool,
+            PgTxScope::TenantOp {
+                principal,
+                org_id: authz.org_id,
+                project_id: authz.project_id,
+                user_id: authz.user_id,
+            },
+        )
+        .await?;
+
+        let row = sqlx::query(
+            "SELECT run_id, attempt_id, outcome::text AS outcome, reason,
+                    observed_violation, evidence_hash, signing_status::text AS signing_status,
+                    evidence_json, created_at
+             FROM verifystack.run_results
+             WHERE run_id = $1 AND project_id = $2 AND ($3 OR is_synthetic = false)",
+        )
+        .bind(run_id)
+        .bind(authz.project_id)
+        .bind(include_synthetic)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| sanitize_sqlx_error(&e))?
+        .ok_or(ApiError::NotFound)?;
+        let _ = tx.commit().await;
+
+        row_to_run_result_summary(&row)
+    }
+
+    /// Computes server-side project summary counts (`PASS`, `FAIL`, `INCONCLUSIVE`, `ERROR`, active queue).
+    pub async fn get_project_dashboard_summary(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        project_id: Uuid,
+        include_synthetic: bool,
+        now_epoch_secs: u64,
+    ) -> Result<DashboardSummary, ApiError> {
+        let org_uuid = self
+            .auth
+            .resolve_project_org(project_id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let org_scope =
+            OrganizationScope::parse(&org_uuid.to_string()).map_err(|_| ApiError::NotFound)?;
+        let project_scope =
+            ProjectScope::parse(&project_id.to_string()).map_err(|_| ApiError::NotFound)?;
+
+        let authz = self
+            .auth
+            .authorize_project_action(
+                principal,
+                Permission::ReadAuthorizedResults,
+                &ApprovalContext {
+                    org_id: org_scope,
+                    project_id: project_scope,
+                    resource_id: None,
+                    target_id: None,
+                    attempt_id: None,
+                    now_epoch_secs,
+                },
+            )
+            .await?;
+
+        let mut tx = PgTxContext::begin(
+            &self.pool,
+            PgTxScope::TenantOp {
+                principal,
+                org_id: authz.org_id,
+                project_id: authz.project_id,
+                user_id: authz.user_id,
+            },
+        )
+        .await?;
+
+        let row = sqlx::query(
+            "SELECT
+                COUNT(*)::int8 AS total_runs,
+                COUNT(*) FILTER (WHERE state = 'PASS')::int8 AS pass_count,
+                COUNT(*) FILTER (WHERE state = 'FAIL')::int8 AS fail_count,
+                COUNT(*) FILTER (WHERE state = 'INCONCLUSIVE')::int8 AS inconclusive_count,
+                COUNT(*) FILTER (WHERE state = 'ERROR')::int8 AS error_count,
+                COUNT(*) FILTER (WHERE state = 'QUEUED')::int8 AS queued_count,
+                COUNT(*) FILTER (WHERE state = 'RUNNING')::int8 AS running_count,
+                MAX(created_at) AS last_run_at
+             FROM verifystack.runs
+             WHERE project_id = $1 AND ($2 OR is_synthetic = false)",
+        )
+        .bind(project_id)
+        .bind(include_synthetic)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| sanitize_sqlx_error(&e))?;
+        let _ = tx.commit().await;
+
+        row_to_dashboard_summary(project_id, &row)
+    }
+
+    /// Computes organization-scoped aggregate dashboard metrics across active member projects (`OrgRead` RLS).
+    pub async fn get_org_dashboard_summary(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        org_id: Uuid,
+        include_synthetic: bool,
+    ) -> Result<DashboardSummary, ApiError> {
+        let user_id = self.auth.authorize_org_read(principal, org_id).await?;
+        let mut tx = PgTxContext::begin(&self.pool, PgTxScope::OrgRead { org_id, user_id }).await?;
+
+        let row = if include_synthetic {
+            sqlx::query(
+                "SELECT
+                    COUNT(*)::int8 AS total_runs,
+                    COUNT(*) FILTER (WHERE state = 'PASS')::int8 AS pass_count,
+                    COUNT(*) FILTER (WHERE state = 'FAIL')::int8 AS fail_count,
+                    COUNT(*) FILTER (WHERE state = 'INCONCLUSIVE')::int8 AS inconclusive_count,
+                    COUNT(*) FILTER (WHERE state = 'ERROR')::int8 AS error_count,
+                    COUNT(*) FILTER (WHERE state = 'QUEUED')::int8 AS queued_count,
+                    COUNT(*) FILTER (WHERE state = 'RUNNING')::int8 AS running_count,
+                    MAX(created_at) AS last_run_at
+                 FROM verifystack.runs
+                 WHERE org_id = $1",
+            )
+            .bind(org_id)
+            .fetch_one(&mut *tx)
+            .await
+        } else {
+            sqlx::query(
+                "SELECT
+                    COUNT(*)::int8 AS total_runs,
+                    COUNT(*) FILTER (WHERE state = 'PASS')::int8 AS pass_count,
+                    COUNT(*) FILTER (WHERE state = 'FAIL')::int8 AS fail_count,
+                    COUNT(*) FILTER (WHERE state = 'INCONCLUSIVE')::int8 AS inconclusive_count,
+                    COUNT(*) FILTER (WHERE state = 'ERROR')::int8 AS error_count,
+                    COUNT(*) FILTER (WHERE state = 'QUEUED')::int8 AS queued_count,
+                    COUNT(*) FILTER (WHERE state = 'RUNNING')::int8 AS running_count,
+                    MAX(created_at) AS last_run_at
+                 FROM verifystack.runs
+                 WHERE org_id = $1 AND is_synthetic = false",
+            )
+            .bind(org_id)
+            .fetch_one(&mut *tx)
+            .await
+        }
+        .map_err(|e| sanitize_sqlx_error(&e))?;
+        let _ = tx.commit().await;
+
+        row_to_dashboard_summary(org_id, &row)
+    }
+
+    /// Lists bounded organization projects visible to the authenticated human principal (`limit <= 100`).
+    pub async fn list_org_projects(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        org_id: Uuid,
+        cursor: Option<&str>,
+        limit: Option<i64>,
+        include_synthetic: bool,
+    ) -> Result<ProjectListPage, ApiError> {
+        let user_id = self.auth.authorize_org_read(principal, org_id).await?;
+        let bounded_limit = limit.unwrap_or(20).clamp(1, MAX_PAGE_LIMIT);
+        let parsed_cursor = match cursor {
+            Some(c) if !c.trim().is_empty() => Some(decode_cursor(c)?),
+            _ => None,
+        };
+
+        let mut tx = PgTxContext::begin(&self.pool, PgTxScope::OrgRead { org_id, user_id }).await?;
+        let rows = match parsed_cursor {
+            Some((cts, cid)) => {
+                sqlx::query(
+                    "SELECT id, org_id, slug, name, status::text AS status, created_at
+                     FROM verifystack.projects
+                     WHERE org_id = $1
+                       AND ($2 OR is_synthetic = false)
+                       AND (created_at, id) < ($3, $4)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $5",
+                )
+                .bind(org_id)
+                .bind(include_synthetic)
+                .bind(cts)
+                .bind(cid)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+            None => {
+                sqlx::query(
+                    "SELECT id, org_id, slug, name, status::text AS status, created_at
+                     FROM verifystack.projects
+                     WHERE org_id = $1
+                       AND ($2 OR is_synthetic = false)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $3",
+                )
+                .bind(org_id)
+                .bind(include_synthetic)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+        }
+        .map_err(|e| sanitize_sqlx_error(&e))?;
+        let _ = tx.commit().await;
+
+        let mut items: Vec<ProjectListItem> =
+            Vec::with_capacity(rows.len().min(bounded_limit as usize));
+        let mut next_cursor = None;
+        for (idx, row) in rows.into_iter().enumerate() {
+            let item = ProjectListItem {
+                project_id: row.try_get("id").map_err(|e| sanitize_sqlx_error(&e))?,
+                org_id: row.try_get("org_id").map_err(|e| sanitize_sqlx_error(&e))?,
+                slug: row.try_get("slug").map_err(|e| sanitize_sqlx_error(&e))?,
+                name: row.try_get("name").map_err(|e| sanitize_sqlx_error(&e))?,
+                status: row.try_get("status").map_err(|e| sanitize_sqlx_error(&e))?,
+                created_at: row
+                    .try_get("created_at")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+            };
+            if idx == bounded_limit as usize {
+                if let Some(prev) = items.last() {
+                    next_cursor = Some(encode_cursor(prev.created_at, prev.project_id));
+                }
+                break;
+            }
+            items.push(item);
+        }
+
+        Ok(ProjectListPage { items, next_cursor })
+    }
+
+    /// Keyset-paginated project audit event retrieval (`limit <= 100`).
+    pub async fn list_project_audit_events(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        project_id: Uuid,
+        cursor: Option<&str>,
+        limit: Option<i64>,
+        include_synthetic: bool,
+        now_epoch_secs: u64,
+    ) -> Result<AuditListPage, ApiError> {
+        let org_uuid = self
+            .auth
+            .resolve_project_org(project_id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let org_scope =
+            OrganizationScope::parse(&org_uuid.to_string()).map_err(|_| ApiError::NotFound)?;
+        let project_scope =
+            ProjectScope::parse(&project_id.to_string()).map_err(|_| ApiError::NotFound)?;
+
+        let authz = self
+            .auth
+            .authorize_project_action(
+                principal,
+                Permission::ReadAuthorizedResults,
+                &ApprovalContext {
+                    org_id: org_scope,
+                    project_id: project_scope,
+                    resource_id: None,
+                    target_id: None,
+                    attempt_id: None,
+                    now_epoch_secs,
+                },
+            )
+            .await?;
+
+        let bounded_limit = limit.unwrap_or(20).clamp(1, MAX_PAGE_LIMIT);
+        let parsed_cursor = match cursor {
+            Some(c) if !c.trim().is_empty() => Some(decode_cursor(c)?),
+            _ => None,
+        };
+
+        let mut tx = PgTxContext::begin(
+            &self.pool,
+            PgTxScope::TenantOp {
+                principal,
+                org_id: authz.org_id,
+                project_id: authz.project_id,
+                user_id: authz.user_id,
+            },
+        )
+        .await?;
+
+        let rows = match parsed_cursor {
+            Some((cts, cid)) => {
+                sqlx::query(
+                    "SELECT id, org_id, project_id, actor_ref, action, object_ref, metadata_json, created_at
+                     FROM verifystack.audit_events
+                     WHERE project_id = $1
+                       AND ($2 OR is_synthetic = false)
+                       AND (created_at, id) < ($3, $4)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $5",
+                )
+                .bind(project_id)
+                .bind(include_synthetic)
+                .bind(cts)
+                .bind(cid)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+            None => {
+                sqlx::query(
+                    "SELECT id, org_id, project_id, actor_ref, action, object_ref, metadata_json, created_at
+                     FROM verifystack.audit_events
+                     WHERE project_id = $1
+                       AND ($2 OR is_synthetic = false)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $3",
+                )
+                .bind(project_id)
+                .bind(include_synthetic)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+        }
+        .map_err(|e| sanitize_sqlx_error(&e))?;
+        let _ = tx.commit().await;
+
+        let mut items: Vec<AuditEventItem> =
+            Vec::with_capacity(rows.len().min(bounded_limit as usize));
+        let mut next_cursor = None;
+        for (idx, row) in rows.into_iter().enumerate() {
+            let item = AuditEventItem {
+                id: row.try_get("id").map_err(|e| sanitize_sqlx_error(&e))?,
+                org_id: row.try_get("org_id").map_err(|e| sanitize_sqlx_error(&e))?,
+                project_id: row
+                    .try_get("project_id")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+                actor_ref: row
+                    .try_get("actor_ref")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+                action: row.try_get("action").map_err(|e| sanitize_sqlx_error(&e))?,
+                object_ref: row
+                    .try_get("object_ref")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+                metadata_json: row
+                    .try_get("metadata_json")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+                created_at: row
+                    .try_get("created_at")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+            };
+            if idx == bounded_limit as usize {
+                if let Some(prev) = items.last() {
+                    next_cursor = Some(encode_cursor(prev.created_at, prev.id));
+                }
+                break;
+            }
+            items.push(item);
+        }
+
+        Ok(AuditListPage { items, next_cursor })
+    }
+
     /// Deadlock-free atomic job claim (`execution_slots` -> `runs` -> `active_target_slots`),
     /// retrying cleanly under bounded contention when a concurrent worker locks a sibling run for
     /// the same `concurrency_target_key` before `active_target_slots` commits.
@@ -725,6 +1243,7 @@ impl PgQueueService {
               AND ra.project_id = r.project_id
               AND ra.target_version_id = r.target_version_id
              WHERE r.state = 'QUEUED'
+               AND r.is_synthetic = false
                AND r.queue_expires_at > pg_catalog.now()
                AND ra.active = true
                AND ra.revoked_at IS NULL
@@ -1628,6 +2147,39 @@ const fn outcome_db_str(outcome: VerificationOutcome) -> &'static str {
         VerificationOutcome::Inconclusive => "INCONCLUSIVE",
         VerificationOutcome::Error => "ERROR",
     }
+}
+
+fn row_to_dashboard_summary(
+    scope_id: Uuid,
+    row: &sqlx::postgres::PgRow,
+) -> Result<DashboardSummary, ApiError> {
+    Ok(DashboardSummary {
+        scope_id,
+        total_runs: row
+            .try_get("total_runs")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        pass_count: row
+            .try_get("pass_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        fail_count: row
+            .try_get("fail_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        inconclusive_count: row
+            .try_get("inconclusive_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        error_count: row
+            .try_get("error_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        queued_count: row
+            .try_get("queued_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        running_count: row
+            .try_get("running_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        last_run_at: row
+            .try_get("last_run_at")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+    })
 }
 
 fn row_opt_ts(row: &sqlx::postgres::PgRow, col: &str) -> Result<Option<OffsetDateTime>, ApiError> {

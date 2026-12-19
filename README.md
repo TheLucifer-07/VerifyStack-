@@ -19,6 +19,22 @@
    cargo run -p vs-cli -- verify --local --rule rules/TI-001.json
    ```
 
+## Synthetic Scale Dataset, Benchmarks & RLS Validation (`W05.EXT`)
+
+VerifyStack includes a deterministic PostgreSQL `COPY` synthetic generator and multi-client RLS benchmark suite (`apps/api/src/synthetic.rs`, `seed_mock_data`, `benchmark_database`) targeting isolated local PostgreSQL (`small`: 1k, `dev`: 10k, `integration`: 100k, `scale`: 1M, `stress`: 5M preset). Safety controls block production/RDS hosts (`APP_ENV=demo|pilot`, `*.rds.amazonaws.com`), isolate synthetic runs via `is_synthetic = true` + `ck_synthetic_never_signed` + `r.is_synthetic = false` runner exclusion, and require `--allow-synthetic` + `--confirm-cleanup` for cleanup.
+
+```sh
+# Dry-run 1M distribution check (zero DB changes)
+cargo run -p vs-api --bin seed_mock_data -- --config fixtures/synthetic/dataset_config.toml --size scale --dry-run --allow-synthetic
+
+# Seed local isolated synthetic DB (`SEED_DATABASE_URL` / `MIGRATION_DATABASE_URL`), benchmark 10/50/100 clients (`DATABASE_URL`), and clean synthetic rows only
+./scripts/seed-mock-data.sh scale
+./scripts/benchmark-db.sh 10,50,100 10
+./scripts/reset-mock-data.sh
+```
+
+See [W05 Synthetic Data Report](file:///D:/Verify-Stack/VerifyStack-/docs/testing/W05_SYNTHETIC_DATA_REPORT.md), [W05 Database Benchmark Report](file:///D:/Verify-Stack/VerifyStack-/docs/testing/W05_DATABASE_BENCHMARK.md), and [W05 RLS Security Report](file:///D:/Verify-Stack/VerifyStack-/docs/testing/W05_RLS_SECURITY_REPORT.md).
+
 ## Architecture Overview
 
 VerifyStack separates the **control plane**, **execution plane**, **domain core**, and **client interfaces**:

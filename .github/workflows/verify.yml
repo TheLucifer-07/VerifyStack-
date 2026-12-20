@@ -116,11 +116,17 @@ jobs:
             fi
 
             set +e
-            FIXTURE_OWNER_ACTOR_SECRET="synthetic-local-owner-placeholder" \
-            FIXTURE_CHALLENGER_ACTOR_SECRET="synthetic-local-challenger-placeholder" \
+            APP_ENV=local \
+            VERIFYSTACK_LOCAL_OWNER_TOKEN="synthetic-local-owner-placeholder" \
+            VERIFYSTACK_LOCAL_CHALLENGER_TOKEN="synthetic-local-challenger-placeholder" \
+            DEMO_API_OWNER_TOKEN="synthetic-local-owner-placeholder" \
+            DEMO_API_CHALLENGER_TOKEN="synthetic-local-challenger-placeholder" \
             ./target/debug/verifystack verify --local --rule "${rule}" --fixture-origin "http://127.0.0.1:${port}" > "${out_file}"
             local rc=$?
             set -e
+            kill "${pid}" 2>/dev/null || true
+            wait "${pid}" 2>/dev/null || true
+            trap - RETURN
             return "${rc}"
           }
 

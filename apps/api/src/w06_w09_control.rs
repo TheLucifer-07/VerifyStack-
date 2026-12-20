@@ -1503,9 +1503,8 @@ pub async fn get_release_guarantees(
         let req_sig: bool = mrow
             .try_get("require_signature")
             .map_err(|e| sanitize_sqlx_error(&e))?;
-        configured_freshness = Some(
-            configured_freshness.map_or(i64::from(fw), |prev| prev.min(i64::from(fw))),
-        );
+        configured_freshness =
+            Some(configured_freshness.map_or(i64::from(fw), |prev| prev.min(i64::from(fw))));
         require_signature |= req_sig;
 
         mandatory_rules.push(MandatoryRuleExpectation {

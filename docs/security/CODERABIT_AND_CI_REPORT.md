@@ -33,7 +33,7 @@ All third-party GitHub Actions in `.github/workflows/*.yml` are pinned by full 4
 | `actions/upload-artifact` | `v4.6.2` | `ea165f8d65b6e75b540449e92b4886f43607fa02` |
 | `docker/setup-buildx-action` | `v3.10.0` | `b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2` |
 | `anchore/sbom-action` | `v0.19.0` | `9f7302141466aa6482940f15371237e9d9f4c34a` |
-| `aquasecurity/trivy-action` | `v0.30.0` | `6c175e9c4083a92bbca2f9724c8a5e33bc2d97a5` |
+| `aquasecurity/trivy-action` | `v0.36.0` | `ed142fd0673e97e23eac54620cfb913e5ce36c25` |
 | `aws-actions/configure-aws-credentials` | `v4.1.0` | `ececac1a45f3b08a01d2dd070d28d111c5fe6722` |
 
 Workflow security controls enforced:

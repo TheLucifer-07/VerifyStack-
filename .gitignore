@@ -9,6 +9,7 @@
 node_modules/
 frontend/dist/
 frontend/.vite/
+.vercel/
 demo-api/node_modules/
 *.tsbuildinfo
 

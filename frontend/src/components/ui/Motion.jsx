@@ -8,14 +8,17 @@ function subscribe(callback) {
   preference.addEventListener("change", callback);
   return () => preference.removeEventListener("change", callback);
 }
-export function ActiveBackground() {
-  const reduced = useSyncExternalStore(subscribe, () => preference.matches);
+export function useMotionDisabled() {
+  return useSyncExternalStore(subscribe, () => preference.matches);
+}
+export function ActiveBackground({ id = "workspace-highlight" }) {
+  const reduced = useMotionDisabled();
   if (reduced) return <span className="navMotion" aria-hidden="true" />;
   return (
     <motion.span
       aria-hidden="true"
       className="navMotion"
-      layoutId="workspace-highlight"
+      layoutId={id}
       transition={{ duration: 0.22, ease }}
     />
   );

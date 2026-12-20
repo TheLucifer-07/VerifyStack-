@@ -118,7 +118,7 @@ export default function Evidence({ evidence, runs }) {
                     View run <ArrowUpRight size={16} />
                   </Link>
                 </div>
-                <div className="row recordTitle">
+                <div key={item.run_id + "-title"} className="row recordTitle">
                   <strong>{key(item)}</strong> · {selected[0]}
                   <VerdictBadge verdict={item.outcome} />
                 </div>

@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Copy } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import { short } from "../../lib/format";
 import { Toast } from "../ui/Toast";
 export function HashChip({ hash, label = "Copy hash" }) {
@@ -23,7 +23,11 @@ export function HashChip({ hash, label = "Copy hash" }) {
         }}
       >
         {label === "Copy hash" && <code>{short(hash)}</code>}
-        <Copy size={15} />
+        {message === "Copied" ? (
+          <Check className="copyDone" size={15} />
+        ) : (
+          <Copy size={15} />
+        )}
         {label !== "Copy hash" && label}
       </button>
       <Toast message={message} />

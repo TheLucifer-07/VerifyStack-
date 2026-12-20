@@ -1,3 +1,5 @@
+import { motion } from "framer-motion";
+import { useMotionDisabled } from "./Motion";
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { EmptyState } from "./EmptyState";
@@ -5,6 +7,7 @@ export function DataTable({ columns, rows, href, limit = 10 }) {
   const [[sort, dir], set] = useState([-1, 1]),
     [max, more] = useState(limit),
     go = useNavigate();
+  const reduced = useMotionDisabled();
   if (!rows.length) return <EmptyState />;
   const data =
     sort < 0
@@ -51,7 +54,11 @@ export function DataTable({ columns, rows, href, limit = 10 }) {
           </thead>
           <tbody>
             {data.slice(0, max).map((r, j) => (
-              <tr
+              <motion.tr
+                layout={href && !reduced ? "position" : false}
+                transition={{
+                  layout: { duration: 0.26, ease: [0.22, 1, 0.36, 1] },
+                }}
                 key={href ? href(r) : j}
                 style={{ "--row": Math.min(j, 5) }}
                 className={href ? "clickable" : ""}
@@ -70,7 +77,7 @@ export function DataTable({ columns, rows, href, limit = 10 }) {
                     )}
                   </td>
                 ))}
-              </tr>
+              </motion.tr>
             ))}
           </tbody>
         </table>

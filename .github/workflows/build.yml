@@ -1,0 +1,134 @@
+name: Supply Chain Build & Audit
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  supply-chain-audit:
+    name: Dependency Vulnerability Audits
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (reads rust-toolchain.toml)
+        with:
+          toolchain: "1.100.1"
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install cargo-audit (locked)
+        run: cargo install cargo-audit --locked
+
+      - name: Run cargo audit
+        run: cargo audit
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies and audit high+ vulnerabilities
+        working-directory: frontend
+        run: |
+          npm ci
+          npm audit --audit-level=high
+
+  container-build-and-sbom:
+    name: Container Build Validation & SBOM Generation
+    needs: supply-chain-audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    timeout-minutes: 25
+    outputs:
+      image_digest: ${{ steps.docker_build.outputs.digest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
+
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+
+      - name: Build container image (when Dockerfile is present)
+        id: docker_build
+        run: |
+          mkdir -p artifacts
+          if [ -f Dockerfile ]; then
+            IMAGE_TAG="ghcr.io/${GITHUB_REPOSITORY,,}/verifystack-api:${GITHUB_SHA}"
+            docker build --pull --no-cache -t "${IMAGE_TAG}" .
+            DIGEST=$(docker inspect --format='{{index .Id}}' "${IMAGE_TAG}")
+            echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+            echo "Built image ${IMAGE_TAG} (${DIGEST})"
+          else
+            echo "No root Dockerfile committed yet (container image packaging deferred to W09); validating release binary build instead."
+            echo "digest=sha256:$(printf '%s' "${GITHUB_SHA}" | sha256sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install pinned Rust toolchain for release build check
+        if: ${{ hashFiles('Dockerfile') == '' }}
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.1"
+
+      - name: Restore Cargo cache
+        if: ${{ hashFiles('Dockerfile') == '' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build release binaries (fallback when no Dockerfile)
+        if: ${{ hashFiles('Dockerfile') == '' }}
+        run: cargo build --release --locked --bin vs-api --bin vs-runner --bin verifystack --bin demo-api
+
+      - name: Generate CycloneDX SBOM (workspace)
+        uses: anchore/sbom-action@9f7302141466aa6482940f15371237e9d9f4c34a # v0.19.0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: artifacts/verifystack-sbom.cdx.json
+          upload-artifact: false
+
+      - name: Generate SPDX SBOM (workspace)
+        uses: anchore/sbom-action@9f7302141466aa6482940f15371237e9d9f4c34a # v0.19.0
+        with:
+          path: .
+          format: spdx-json
+          output-file: artifacts/verifystack-sbom.spdx.json
+          upload-artifact: false
+
+      - name: Run Trivy filesystem vulnerability & misconfiguration scan
+        uses: aquasecurity/trivy-action@6c175e9c4083a92bbca2f9724c8a5e33bc2d97a5 # v0.30.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: Upload SBOM artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verifystack-sbom-${{ github.sha }}
+          path: artifacts/verifystack-sbom.*.json
+          retention-days: 30

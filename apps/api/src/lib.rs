@@ -17,6 +17,8 @@ pub mod queue;
 pub mod rbac;
 pub mod runner_auth;
 pub mod sweeper;
+pub mod synthetic;
+pub mod w06_w09_control;
 
 pub use axum_app::{
     build_internal_router, build_public_router, ApiAppState, HumanOnly, HumanOrCi, RunnerOnly,
@@ -44,8 +46,9 @@ pub use pg_auth::{
     PgTxContext, PgTxScope,
 };
 pub use pg_router::{
-    build_pg_internal_router, build_pg_public_router, ListRunsQuery, PgApiState, PgHumanOnly,
-    PgHumanOrCi, PgRunnerOnly,
+    build_pg_internal_router, build_pg_public_router, CreateRunHttpRequest, CursorQuery,
+    ListRunsQuery, LocalSessionIssuer, LocalSessionToken, PgApiState, PgHumanOnly, PgHumanOrCi,
+    PgRunnerOnly,
 };
 pub use principal::{
     ApprovalContext, AttemptScope, AuthenticatedPrincipal, CiOperationScope, CiPrincipal,
@@ -53,8 +56,9 @@ pub use principal::{
     RunnerOperationScope, RunnerPrincipal, TargetId,
 };
 pub use queue::{
-    ClaimedJob, CompleteJobRequest, CompleteJobResponse, CreateRunRequest, HeartbeatRequest,
-    HeartbeatResponse, PgQueueService, RunDetail, RunListPage, RunResultSummary, RunSummary,
+    AuditEventItem, AuditListPage, ClaimedJob, CompleteJobRequest, CompleteJobResponse,
+    CreateRunRequest, DashboardSummary, HeartbeatRequest, HeartbeatResponse, PgQueueService,
+    ProjectListItem, ProjectListPage, RunDetail, RunListPage, RunResultSummary, RunSummary,
     DEFAULT_LEASE_SECONDS, DEFAULT_QUEUE_TIMEOUT_SECS, DEFAULT_RUN_TIMEOUT_SECONDS, MAX_PAGE_LIMIT,
     MAX_QUEUED_RUNS,
 };

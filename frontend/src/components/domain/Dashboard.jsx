@@ -12,7 +12,7 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import hills from "../../art/hills.png";
-import { ago } from "../../lib/format";
+import { ago, parseTimestampMs } from "../../lib/format";
 import { mock } from "../../lib/api";
 import { MetricValue } from "../ui/Motion";
 import { SecurityScene } from "./SecurityScene";
@@ -217,7 +217,7 @@ function Trend({ values, large = false, labels = [] }) {
 function VerificationChart({ history }) {
   const [minutes, set] = useState(60);
   const unit = minutes * 60000,
-    end = Math.floor(Date.parse(history.at(-1)?.completed_at) / unit);
+    end = Math.floor(parseTimestampMs(history.at(-1)?.completed_at) / unit);
   const bins = history.length
     ? Array.from({ length: 6 }, (_, i) => end - 5 + i)
     : [];
@@ -245,7 +245,7 @@ function VerificationChart({ history }) {
         values={bins.map(
           (b) =>
             history.filter(
-              (r) => Math.floor(Date.parse(r.completed_at) / unit) === b,
+              (r) => Math.floor(parseTimestampMs(r.completed_at) / unit) === b,
             ).length,
         )}
         labels={bins.map((b) => new Date(b * unit).toISOString().slice(11, 16))}
@@ -261,7 +261,7 @@ function Metrics({ history, rules }) {
     (r, i) => (100 * (passed += Number(r.outcome === "PASS"))) / (i + 1),
   );
   const seconds = history
-    .map((r) => (Date.parse(r.completed_at) - Date.parse(r.started_at)) / 1000)
+    .map((r) => (parseTimestampMs(r.completed_at) - parseTimestampMs(r.started_at)) / 1000)
     .filter((s) => Number.isFinite(s) && s >= 0);
   return (
     <div className="numbers">
@@ -383,8 +383,8 @@ function Posture({ result, release }) {
 }
 export function Dashboard({ rules, runs, release, result, action }) {
   const history = runs
-    .filter((r) => Number.isFinite(Date.parse(r.completed_at)))
-    .sort((a, b) => Date.parse(a.completed_at) - Date.parse(b.completed_at));
+    .filter((r) => Number.isFinite(parseTimestampMs(r.completed_at)))
+    .sort((a, b) => parseTimestampMs(a.completed_at) - parseTimestampMs(b.completed_at));
   return (
     <div className="dashboard">
       <section className="welcome" onPointerMove={moveLight}>

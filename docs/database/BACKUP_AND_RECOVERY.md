@@ -17,6 +17,7 @@
    - Verify `FORCE ROW LEVEL SECURITY` remains enabled on all 23 tables (`vs_api_runtime` sees `0` rows without context).
    - Verify canonical `rule_versions.sha256` and `run_results.evidence_hash` match pre-backup values.
    - Verify immutability triggers (`trg_immutable_*`) still block updates on historical tables.
+   - Run `ANALYZE;` on the restored database immediately after `pg_restore` so PostgreSQL planner statistics reflect table cardinalities under `FORCE ROW LEVEL SECURITY`.
 
 ## Local Automated Verification
-Executed automatically inside `apps/api/tests/postgres_schema_and_rls.rs` (`w05_schema_migrations_role_privileges_composite_fks_immutability_and_rls_hold`) against live PostgreSQL `18.6`, plus standalone end-to-end backup/restore drill evidence recorded in `docs/audits/w05/TEST_REPORT.md`.
+Executed automatically inside [`apps/api/tests/postgres_schema_and_rls.rs`](file:///D:/Verify-Stack/VerifyStack-/apps/api/tests/postgres_schema_and_rls.rs) (`w05_schema_migrations_role_privileges_composite_fks_immutability_and_rls_hold`) and at 10,000-record `Dev` scale inside [`apps/api/tests/database_performance.rs`](file:///D:/Verify-Stack/VerifyStack-/apps/api/tests/database_performance.rs) (`w05_ext_concurrent_rls_queries_backup_restore_and_stale_lease_recovery`) against live PostgreSQL `18.6`, verifying both immediate stop/start persistence and fresh `pg_dump`/`pg_restore` RLS + FK integrity.

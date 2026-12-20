@@ -137,9 +137,14 @@ button:disabled {
 .card {
   padding: 24px;
 }
-.card a {
+.card a:not(.primary) {
   color: var(--accent-text);
   font-size: 13px;
+}
+.card a.primary {
+  color: var(--on-accent);
+  font-size: 13px;
+  text-decoration: none;
 }
 .row > .push:last-child {
   padding-right: 8px;

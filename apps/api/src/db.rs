@@ -51,6 +51,30 @@ pub const EMBEDDED_MIGRATIONS: &[(&str, &str)] = &[
         "0009_global_queue_cap",
         include_str!("../../../database/migrations/0009_global_queue_cap.sql"),
     ),
+    (
+        "0010_w05_ext_synthetic_isolation",
+        include_str!("../../../database/migrations/0010_w05_ext_synthetic_isolation.sql"),
+    ),
+    (
+        "0011_w05_ext_scalability_indexes",
+        include_str!("../../../database/migrations/0011_w05_ext_scalability_indexes.sql"),
+    ),
+    (
+        "0012_w06_w09_cedar_and_release_gates",
+        include_str!("../../../database/migrations/0012_w06_w09_cedar_and_release_gates.sql"),
+    ),
+    (
+        "0013_w07_principal_project_discovery",
+        include_str!("../../../database/migrations/0013_w07_principal_project_discovery.sql"),
+    ),
+    (
+        "0014_w07_runner_admin_rls",
+        include_str!("../../../database/migrations/0014_w07_runner_admin_rls.sql"),
+    ),
+    (
+        "0015_w07_user_discovery_rls",
+        include_str!("../../../database/migrations/0015_w07_user_discovery_rls.sql"),
+    ),
 ];
 
 /// Supported PostgreSQL deployment profiles (`W05` Spec Section 05).

@@ -112,3 +112,18 @@ Create a queued or completed synthetic run through `vs-api`, stop the `vs-api` p
 | Certificate verify failed | Missing or wrong CA file in `DB_SSL_ROOT_CERT_PATH` | Download Supabase Root CA (`prod-ca-2021.crt`) and configure `DB_SSL_ROOT_CERT_PATH`; keep `verify-full`. |
 | Pooler error on prepared statements | Connected to Transaction pooler (`6543`) | Switch to Direct (`5432`) or Session-mode pooler (`5432`). |
 | `connection pool timed out` | `DB_MAX_CONNECTIONS` exceeds Supabase tier limit or leaked tx | Keep `DB_MAX_CONNECTIONS` bounded and never hold DB tx open during HTTP probe execution. |
+
+---
+
+## W05.EXT Synthetic Dataset & Quota Guidance
+
+- **Free Tier Quota Check (Measured):** Inspecting the live Supabase project (`aws-0-eu-west-1.pooler.supabase.com:5432`, PostgreSQL `17.12`) reported `12,801,715` bytes (`12 MB`) used against Supabase Free Tier's `500 MB` database size cap (`25` `verifystack` tables deployed).
+- **Scale Placement Rule:** Because the full `1,000,000`-record synthetic dataset (`scale`) consumes `534.19 MiB`–`595.77 MiB` on disk, **keep `integration` (`73.38 MiB`) and `scale` (`595.77 MiB`) strictly on local PostgreSQL** unless running on a sized paid instance.
+- **Optional Small Hosted Synthetic Seed:** Only `small` (`14.59 MiB`, `1,000` rows) or `dev` (`20.08 MiB`, `10,000` rows) fit comfortably inside Supabase Free Tier, and require explicit opt-in flags:
+  ```bash
+  export VERIFYSTACK_SYNTHETIC_ENV=1
+  cargo run --release -p vs-api --bin seed_mock_data -- --size small --allow-synthetic --allow-remote-dev
+  # Safe removal of synthetic-only rows (`is_synthetic = true`):
+  cargo run --release -p vs-api --bin seed_mock_data -- --cleanup --confirm-cleanup --allow-synthetic --allow-remote-dev
+  ```
+- See [`CLEANUP_AND_RETENTION.md`](file:///D:/Verify-Stack/VerifyStack-/docs/database/CLEANUP_AND_RETENTION.md) for the exact transactional cleanup guarantees.

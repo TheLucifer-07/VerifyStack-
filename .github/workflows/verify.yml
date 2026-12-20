@@ -1,0 +1,243 @@
+name: VerifyStack Verification Gate
+
+on:
+  push:
+    branches:
+      - main
+      - "W-*"
+  pull_request:
+    branches:
+      - main
+      - "W-*"
+  workflow_call:
+    inputs:
+      mode:
+        description: "Verification execution mode (local_synthetic or hosted_staging)"
+        required: false
+        type: string
+        default: "local_synthetic"
+      rule_path:
+        description: "Primary rule contract path to verify"
+        required: false
+        type: string
+        default: "rules/TI-001.json"
+      deployment_id:
+        description: "Hosted deployment UUID (required when mode=hosted_staging)"
+        required: false
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Verification execution mode"
+        required: false
+        type: choice
+        default: "local_synthetic"
+        options:
+          - local_synthetic
+          - hosted_staging
+      rule_path:
+        description: "Primary rule contract path to verify"
+        required: false
+        type: string
+        default: "rules/TI-001.json"
+      deployment_id:
+        description: "Hosted deployment UUID (for hosted_staging mode)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  local-synthetic-gate:
+    name: Synthetic Fixture Verification Gate (Fail-Closed)
+    if: ${{ (inputs.mode || 'local_synthetic') == 'local_synthetic' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      RULE_PATH: ${{ inputs.rule_path || 'rules/TI-001.json' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (reads rust-toolchain.toml)
+        with:
+          toolchain: "1.100.1"
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build demo-api and verifystack CLI
+        run: cargo build --locked -p demo-api -p vs-cli
+
+      - name: Execute secure PASS gate and negative FAIL control
+        run: |
+          mkdir -p artifacts
+          ./target/debug/verifystack validate --rule "${RULE_PATH}" > artifacts/validate-report.json
+
+          run_fixture_gate() {
+            local mode="$1"
+            local port="$2"
+            local rule="$3"
+            local out_file="$4"
+            local log_file="$5"
+
+            APP_ENV=local \
+            DEMO_API_MODE="${mode}" \
+            DEMO_API_CONTEXT_FAULT=none \
+            DEMO_API_BIND="127.0.0.1:${port}" \
+            DEMO_API_OWNER_TOKEN="synthetic-local-owner-placeholder" \
+            DEMO_API_CHALLENGER_TOKEN="synthetic-local-challenger-placeholder" \
+            ./target/debug/demo-api > "${log_file}" 2>&1 &
+            local pid=$!
+            trap "kill ${pid} 2>/dev/null || true; wait ${pid} 2>/dev/null || true" RETURN
+
+            local ready=0
+            for _ in $(seq 1 30); do
+              if curl -fsS "http://127.0.0.1:${port}/healthz" >/dev/null 2>&1; then
+                ready=1
+                break
+              fi
+              sleep 0.5
+            done
+            if [ "${ready}" -ne 1 ]; then
+              echo "demo-api failed to become healthy on 127.0.0.1:${port}" >&2
+              cat "${log_file}" >&2
+              return 12
+            fi
+
+            set +e
+            FIXTURE_OWNER_ACTOR_SECRET="synthetic-local-owner-placeholder" \
+            FIXTURE_CHALLENGER_ACTOR_SECRET="synthetic-local-challenger-placeholder" \
+            ./target/debug/verifystack verify --local --rule "${rule}" --fixture-origin "http://127.0.0.1:${port}" > "${out_file}"
+            local rc=$?
+            set -e
+            return "${rc}"
+          }
+
+          # 1. Positive Gate: must exit 0 AND produce PASS with blocks_release == false
+          set +e
+          run_fixture_gate "secure" "18081" "${RULE_PATH}" "artifacts/verify-pass.json" "artifacts/demo-api-secure.log"
+          rc=$?
+          set -e
+          if [ "${rc}" -ne 0 ]; then
+            echo "Verification gate failed closed with exit code ${rc} (expected 0 for PASS)" >&2
+            cat artifacts/verify-pass.json >&2 || true
+            exit "${rc}"
+          fi
+
+          python3 - <<'PY'
+          import json, sys
+          data = json.load(open("artifacts/verify-pass.json", encoding="utf-8"))
+          res = data.get("result", {})
+          outcome = res.get("outcome")
+          blocks = res.get("blocks_release")
+          obs = data.get("observations", {}).get("probes", data.get("observations", []))
+          if outcome != "PASS" or blocks is not False or not obs:
+              print(f"Gate verification failed: outcome={outcome}, blocks_release={blocks}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Verified PASS evidence for rule={data.get('plan', {}).get('rule_key')} sha256={data.get('rule_sha256')}")
+          PY
+
+          # 2. Negative Control: vulnerable fixture MUST exit 10 (FAIL) and block release
+          set +e
+          run_fixture_gate "vulnerable" "18082" "${RULE_PATH}" "artifacts/verify-negative-control.json" "artifacts/demo-api-vulnerable.log"
+          neg_rc=$?
+          set -e
+          if [ "${neg_rc}" -ne 10 ]; then
+            echo "Negative control failed: expected exit code 10 (FAIL), got ${neg_rc}" >&2
+            cat artifacts/verify-negative-control.json >&2
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import json, sys
+          data = json.load(open("artifacts/verify-negative-control.json", encoding="utf-8"))
+          res = data.get("result", {})
+          if res.get("outcome") != "FAIL" or res.get("blocks_release") is not True:
+              print(f"Negative control did not block release: {res}", file=sys.stderr)
+              sys.exit(1)
+          print("Verified negative control fails closed (exit 10, outcome=FAIL, blocks_release=true).")
+          PY
+
+          # 3. Optional Winter Relief rule verification when present
+          if [ -f rules/WR-001.json ]; then
+            ./target/debug/verifystack validate --rule rules/WR-001.json > artifacts/validate-wr001.json
+            set +e
+            run_fixture_gate "secure" "18083" "rules/WR-001.json" "artifacts/verify-wr001-pass.json" "artifacts/demo-api-wr001.log"
+            wr_rc=$?
+            set -e
+            if [ "${wr_rc}" -ne 0 ]; then
+              echo "WR-001 verification failed closed with exit code ${wr_rc}" >&2
+              cat artifacts/verify-wr001-pass.json >&2 || true
+              exit "${wr_rc}"
+            fi
+          fi
+
+      - name: Upload sanitized verification gate artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verification-gate-evidence-${{ github.sha }}
+          path: artifacts/*.json
+          retention-days: 30
+
+  hosted-staging-gate:
+    name: Hosted Staging Release Guarantee Gate
+    if: ${{ (inputs.mode || 'local_synthetic') == 'hosted_staging' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    environment: staging-verification
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+      VERIFYSTACK_API_URL: ${{ vars.VERIFYSTACK_API_URL }}
+      VERIFYSTACK_PROJECT_ID: ${{ vars.VERIFYSTACK_PROJECT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Verify required hosted staging inputs
+        run: |
+          if [ -z "${DEPLOYMENT_ID}" ] || [ -z "${VERIFYSTACK_API_URL}" ] || [ -z "${VERIFYSTACK_PROJECT_ID}" ]; then
+            echo "Missing DEPLOYMENT_ID, VERIFYSTACK_API_URL, or VERIFYSTACK_PROJECT_ID for hosted staging gate." >&2
+            exit 13
+          fi
+
+      - name: Query hosted release guarantees (fail-closed)
+        env:
+          VERIFYSTACK_CI_TOKEN: ${{ secrets.VERIFYSTACK_CI_TOKEN }}
+        run: |
+          if [ -z "${VERIFYSTACK_CI_TOKEN}" ]; then
+            echo "Missing VERIFYSTACK_CI_TOKEN in staging-verification environment." >&2
+            exit 13
+          fi
+          curl -fsS \
+            -H "Authorization: Bearer ${VERIFYSTACK_CI_TOKEN}" \
+            "${VERIFYSTACK_API_URL}/v1/projects/${VERIFYSTACK_PROJECT_ID}/releases/${DEPLOYMENT_ID}/guarantees" \
+            -o guarantees.json
+
+          python3 - <<'PY'
+          import json, sys
+          report = json.load(open("guarantees.json", encoding="utf-8"))
+          status = report.get("status")
+          rules = report.get("rules", [])
+          if status != "Promotable" or not rules:
+              print(f"Release gate BLOCKED: status={status}, reasons={report.get('blocking_reasons')}", file=sys.stderr)
+              sys.exit(10)
+          for rule in rules:
+              if rule.get("state") != "PASS":
+                  print(f"Rule {rule.get('rule_key')} state={rule.get('state')} (expected PASS)", file=sys.stderr)
+                  sys.exit(10)
+          print(f"Hosted release gate APPROVED for deployment={report.get('deployment_id')} digest={report.get('artifact_digest')}")
+          PY

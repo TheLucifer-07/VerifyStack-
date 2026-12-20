@@ -43,6 +43,13 @@ pub enum PgTxScope<'a> {
         org_id: Option<Uuid>,
         project_id: Option<Uuid>,
     },
+    OrgRead {
+        org_id: Uuid,
+        user_id: Uuid,
+    },
+    UserDiscovery {
+        user_id: Uuid,
+    },
     Sweeper,
 }
 
@@ -64,6 +71,8 @@ impl PgTxContext {
         tx: &mut Transaction<'static, Postgres>,
         scope: PgTxScope<'a>,
     ) -> Result<(), DatabaseError> {
+        let mut keys: Vec<&'static str> = Vec::with_capacity(8);
+        let mut vals: Vec<String> = Vec::with_capacity(8);
         match scope {
             PgTxScope::AuthLookup {
                 lookup_issuer,
@@ -77,36 +86,47 @@ impl PgTxContext {
                 project_id,
                 user_id,
             } => {
-                set_local(tx, "verifystack.tx_scope", "auth_lookup").await?;
+                keys.push("verifystack.tx_scope");
+                vals.push("auth_lookup".to_owned());
                 if let Some(v) = lookup_issuer {
-                    set_local(tx, "verifystack.lookup_issuer", v).await?;
+                    keys.push("verifystack.lookup_issuer");
+                    vals.push(v.to_owned());
                 }
                 if let Some(v) = lookup_subject {
-                    set_local(tx, "verifystack.lookup_subject", v).await?;
+                    keys.push("verifystack.lookup_subject");
+                    vals.push(v.to_owned());
                 }
                 if let Some(v) = lookup_revoked_key {
-                    set_local(tx, "verifystack.lookup_revoked_key", v).await?;
+                    keys.push("verifystack.lookup_revoked_key");
+                    vals.push(v.to_owned());
                 }
                 if let Some(v) = lookup_ci_token_id {
-                    set_local(tx, "verifystack.lookup_ci_token_id", v).await?;
+                    keys.push("verifystack.lookup_ci_token_id");
+                    vals.push(v.to_owned());
                 }
                 if let Some(v) = lookup_runner_id {
-                    set_local(tx, "verifystack.lookup_runner_id", v).await?;
+                    keys.push("verifystack.lookup_runner_id");
+                    vals.push(v.to_owned());
                 }
                 if let Some(v) = lookup_target_id {
-                    set_local(tx, "verifystack.lookup_target_id", &v.to_string()).await?;
+                    keys.push("verifystack.lookup_target_id");
+                    vals.push(v.to_string());
                 }
                 if let Some(v) = lookup_run_id {
-                    set_local(tx, "verifystack.lookup_run_id", &v.to_string()).await?;
+                    keys.push("verifystack.lookup_run_id");
+                    vals.push(v.to_string());
                 }
                 if let Some(v) = org_id {
-                    set_local(tx, "verifystack.org_id", &v.to_string()).await?;
+                    keys.push("verifystack.org_id");
+                    vals.push(v.to_string());
                 }
                 if let Some(v) = project_id {
-                    set_local(tx, "verifystack.project_id", &v.to_string()).await?;
+                    keys.push("verifystack.project_id");
+                    vals.push(v.to_string());
                 }
                 if let Some(v) = user_id {
-                    set_local(tx, "verifystack.user_id", &v.to_string()).await?;
+                    keys.push("verifystack.user_id");
+                    vals.push(v.to_string());
                 }
             }
             PgTxScope::TenantOp {
@@ -115,22 +135,31 @@ impl PgTxContext {
                 project_id,
                 user_id,
             } => {
-                set_local(tx, "verifystack.tx_scope", "tenant_op").await?;
-                set_local(tx, "verifystack.org_id", &org_id.to_string()).await?;
-                set_local(tx, "verifystack.project_id", &project_id.to_string()).await?;
+                keys.push("verifystack.tx_scope");
+                vals.push("tenant_op".to_owned());
+                keys.push("verifystack.org_id");
+                vals.push(org_id.to_string());
+                keys.push("verifystack.project_id");
+                vals.push(project_id.to_string());
                 match principal {
                     AuthenticatedPrincipal::Human(_) => {
-                        set_local(tx, "verifystack.principal_kind", "human").await?;
+                        keys.push("verifystack.principal_kind");
+                        vals.push("human".to_owned());
                         let uid = user_id.ok_or(DatabaseError::PermissionDenied)?;
-                        set_local(tx, "verifystack.user_id", &uid.to_string()).await?;
+                        keys.push("verifystack.user_id");
+                        vals.push(uid.to_string());
                     }
                     AuthenticatedPrincipal::Ci(ci) => {
-                        set_local(tx, "verifystack.principal_kind", "ci").await?;
-                        set_local(tx, "verifystack.ci_token_id", ci.token_id()).await?;
+                        keys.push("verifystack.principal_kind");
+                        vals.push("ci".to_owned());
+                        keys.push("verifystack.ci_token_id");
+                        vals.push(ci.token_id().to_owned());
                     }
                     AuthenticatedPrincipal::Runner(r) => {
-                        set_local(tx, "verifystack.principal_kind", "runner").await?;
-                        set_local(tx, "verifystack.runner_id", r.runner_id().as_str()).await?;
+                        keys.push("verifystack.principal_kind");
+                        vals.push("runner".to_owned());
+                        keys.push("verifystack.runner_id");
+                        vals.push(r.runner_id().as_str().to_owned());
                     }
                 }
             }
@@ -139,35 +168,62 @@ impl PgTxContext {
                 org_id,
                 project_id,
             } => {
-                set_local(tx, "verifystack.tx_scope", "worker_claim").await?;
-                set_local(tx, "verifystack.principal_kind", "runner").await?;
-                set_local(tx, "verifystack.runner_id", runner_id).await?;
+                keys.push("verifystack.tx_scope");
+                vals.push("worker_claim".to_owned());
+                keys.push("verifystack.principal_kind");
+                vals.push("runner".to_owned());
+                keys.push("verifystack.runner_id");
+                vals.push(runner_id.to_owned());
                 if let Some(v) = org_id {
-                    set_local(tx, "verifystack.org_id", &v.to_string()).await?;
+                    keys.push("verifystack.org_id");
+                    vals.push(v.to_string());
                 }
                 if let Some(v) = project_id {
-                    set_local(tx, "verifystack.project_id", &v.to_string()).await?;
+                    keys.push("verifystack.project_id");
+                    vals.push(v.to_string());
                 }
             }
+            PgTxScope::OrgRead { org_id, user_id } => {
+                keys.push("verifystack.tx_scope");
+                vals.push("org_read".to_owned());
+                keys.push("verifystack.principal_kind");
+                vals.push("human".to_owned());
+                keys.push("verifystack.org_id");
+                vals.push(org_id.to_string());
+                keys.push("verifystack.user_id");
+                vals.push(user_id.to_string());
+            }
+            PgTxScope::UserDiscovery { user_id } => {
+                keys.push("verifystack.tx_scope");
+                vals.push("user_discovery".to_owned());
+                keys.push("verifystack.principal_kind");
+                vals.push("human".to_owned());
+                keys.push("verifystack.user_id");
+                vals.push(user_id.to_string());
+            }
             PgTxScope::Sweeper => {
-                set_local(tx, "verifystack.tx_scope", "sweeper").await?;
+                keys.push("verifystack.tx_scope");
+                vals.push("sweeper".to_owned());
             }
         }
-        Ok(())
+        set_local_batch(tx, &keys, &vals).await
     }
 }
 
-async fn set_local(
+async fn set_local_batch(
     tx: &mut Transaction<'static, Postgres>,
-    key: &'static str,
-    val: &str,
+    keys: &[&'static str],
+    vals: &[String],
 ) -> Result<(), DatabaseError> {
-    sqlx::query("SELECT pg_catalog.set_config($1, $2, true)")
-        .bind(key)
-        .bind(val)
-        .execute(&mut **tx)
-        .await
-        .map_err(|e| sanitize_sqlx_error(&e))?;
+    sqlx::query(
+        "SELECT pg_catalog.set_config(k, v, true)
+         FROM unnest($1::text[], $2::text[]) AS t(k, v)",
+    )
+    .bind(keys)
+    .bind(vals)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| sanitize_sqlx_error(&e))?;
     Ok(())
 }
 
@@ -749,6 +805,46 @@ impl PgAuthorizationBackend {
 
         let _ = tx.commit().await;
         Ok(org_opt)
+    }
+
+    /// Resolves & authorizes a human principal for read-only org-scoped queries (`OrgRead`).
+    pub async fn authorize_org_read(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        org_id: Uuid,
+    ) -> Result<Uuid, AuthorizationError> {
+        let AuthenticatedPrincipal::Human(human) = principal else {
+            return Err(AuthorizationError::Forbidden);
+        };
+        let user_id = self
+            .verify_human_active(human)
+            .await
+            .map_err(|_| AuthorizationError::Forbidden)?;
+
+        let mut tx = PgTxContext::begin(&self.pool, PgTxScope::OrgRead { org_id, user_id })
+            .await
+            .map_err(|_| AuthorizationError::RepositoryUnavailable)?;
+
+        let member_ok: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1
+                FROM verifystack.organizations o
+                WHERE o.id = $1
+                  AND o.status = 'active'
+                  AND verifystack.is_org_member(o.id, $2)
+            )",
+        )
+        .bind(org_id)
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| AuthorizationError::RepositoryUnavailable)?;
+
+        let _ = tx.commit().await;
+        if !member_ok {
+            return Err(AuthorizationError::Forbidden);
+        }
+        Ok(user_id)
     }
 
     /// Checks whether a given user status + membership + project membership remain active.

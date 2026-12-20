@@ -3,14 +3,22 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{PgPool, Postgres, Row, Transaction};
+use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use vs_core::{
-    evaluate, ExecutionPlan, ProbeObservation, RunObservations, TenantIsolationRule,
-    VerificationOutcome, VerificationResult,
+    cedar_policy_sha256, compare_cedar_with_observed, evaluate, evaluate_tenant_isolation_policy,
+    CedarActorMetadata, CedarDecision, CedarEntityInput, CedarPolicyPackage, CedarResourceMetadata,
+    ExecutionPlan, ProbeObservation, ReasonCode, RunObservations, TenantIsolationRule,
+    VerificationOutcome, VerificationResult, DEFAULT_TENANT_ISOLATION_POLICY,
+    DEFAULT_TENANT_ISOLATION_SCHEMA_JSON,
 };
-use vs_evidence::{canonical_rule_and_hash, canonicalize_serializable, sha256_hex};
+use vs_evidence::{
+    canonical_rule_and_hash, canonicalize_serializable, sha256_hex, CedarEvidenceBinding,
+    DeploymentEvidenceMeta, EvidenceContextSummary, EvidenceEnvelope, EvidenceManifestV2,
+    EvidenceObservationEntry, ProvenanceKind,
+};
 
 use crate::db::sanitize_sqlx_error;
 use crate::error::{ApiError, AuthorizationError, DatabaseError};
@@ -80,6 +88,53 @@ pub struct RunDetail {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunListPage {
     pub items: Vec<RunSummary>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectListItem {
+    pub project_id: Uuid,
+    pub org_id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub status: String,
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectListPage {
+    pub items: Vec<ProjectListItem>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DashboardSummary {
+    pub scope_id: Uuid,
+    pub total_runs: i64,
+    pub pass_count: i64,
+    pub fail_count: i64,
+    pub inconclusive_count: i64,
+    pub error_count: i64,
+    pub queued_count: i64,
+    pub running_count: i64,
+    pub last_run_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditEventItem {
+    pub id: Uuid,
+    pub org_id: Uuid,
+    pub project_id: Option<Uuid>,
+    pub actor_ref: String,
+    pub action: String,
+    pub object_ref: String,
+    pub metadata_json: Value,
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditListPage {
+    pub items: Vec<AuditEventItem>,
     pub next_cursor: Option<String>,
 }
 
@@ -172,6 +227,20 @@ impl PgQueueService {
         principal: &AuthenticatedPrincipal,
         project_id: Uuid,
         req: &CreateRunRequest,
+        now_epoch_secs: u64,
+    ) -> Result<(RunSummary, bool), ApiError> {
+        self.create_verification_run_with_cedar(principal, project_id, req, None, now_epoch_secs)
+            .await
+    }
+
+    /// Creates a new verification run idempotently under active membership, target approval,
+    /// release-rule approval, optional project-scoped Cedar policy, distinct actors, and bounded queue capacity (`MAX_QUEUED = 50`).
+    pub async fn create_verification_run_with_cedar(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        project_id: Uuid,
+        req: &CreateRunRequest,
+        cedar_policy_id: Option<Uuid>,
         now_epoch_secs: u64,
     ) -> Result<(RunSummary, bool), ApiError> {
         validate_idempotency_key(&req.idempotency_key)?;
@@ -339,7 +408,40 @@ impl PgQueueService {
             ));
         }
 
-        let request_hash = compute_request_hash(project_id, req, &plan_hash)?;
+        // Validate optional project-scoped Cedar policy version & integrity before queueing.
+        if let Some(cp_id) = cedar_policy_id {
+            let cp_row = sqlx::query(
+                "SELECT policy_key, version, policy_text, schema_json, sha256
+                 FROM verifystack.cedar_policies
+                 WHERE project_id = $1 AND id = $2",
+            )
+            .bind(project_id)
+            .bind(cp_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| sanitize_sqlx_error(&e))?
+            .ok_or(ApiError::Unprocessable(
+                "cedar_policy_id does not belong to this project or was not found",
+            ))?;
+
+            let policy_text: String = cp_row
+                .try_get("policy_text")
+                .map_err(|e| sanitize_sqlx_error(&e))?;
+            let schema_json: Value = cp_row
+                .try_get("schema_json")
+                .map_err(|e| sanitize_sqlx_error(&e))?;
+            let stored_sha: String = cp_row
+                .try_get("sha256")
+                .map_err(|e| sanitize_sqlx_error(&e))?;
+            if cedar_policy_sha256(&policy_text, &schema_json) != stored_sha {
+                return Err(ApiError::Unprocessable("cedar policy digest mismatch"));
+            }
+            vs_core::validate_cedar_policy_and_schema(&policy_text, &schema_json)
+                .map_err(|_| ApiError::Unprocessable("cedar policy failed schema validation"))?;
+        }
+
+        let request_hash =
+            compute_request_hash_with_cedar(project_id, req, &plan_hash, cedar_policy_id)?;
 
         // Check idempotency BEFORE global queue capacity so retries succeed even at 50 queued runs.
         if let Some((existing_req_hash, summary)) =
@@ -360,13 +462,13 @@ impl PgQueueService {
                 id, project_id, org_id, rule_version_id, target_version_id,
                 owner_actor_version_id, challenger_actor_version_id, deployment_id,
                 concurrency_target_key, plan_hash, request_hash, idempotency_key,
-                state, queue_expires_at
+                state, queue_expires_at, cedar_policy_id
             )
             VALUES (
                 $1, $2, $3, $4, $5,
                 $6, $7, $8,
                 $9, $10, $11, $12,
-                'QUEUED', pg_catalog.now() + ($13::int8 * interval '1 second')
+                'QUEUED', pg_catalog.now() + ($13::int8 * interval '1 second'), $14
             )
             ON CONFLICT (project_id, idempotency_key) DO NOTHING
             RETURNING id",
@@ -384,6 +486,7 @@ impl PgQueueService {
         .bind(&request_hash)
         .bind(&req.idempotency_key)
         .bind(DEFAULT_QUEUE_TIMEOUT_SECS)
+        .bind(cedar_policy_id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(|e| map_queue_insert_error(&e))?;
@@ -439,12 +542,37 @@ impl PgQueueService {
     }
 
     /// Cursor-paginated project run history (`(created_at DESC, id DESC)`, bounded `limit <= 100`).
+    /// Excludes synthetic runs (`is_synthetic = false`) from default production queries.
     pub async fn list_project_runs(
         &self,
         principal: &AuthenticatedPrincipal,
         project_id: Uuid,
         cursor: Option<&str>,
         limit: Option<i64>,
+        now_epoch_secs: u64,
+    ) -> Result<RunListPage, ApiError> {
+        self.list_project_runs_filtered(
+            principal,
+            project_id,
+            None,
+            cursor,
+            limit,
+            false,
+            now_epoch_secs,
+        )
+        .await
+    }
+
+    /// Cursor-paginated project run history with optional state filter and explicit synthetic flag.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn list_project_runs_filtered(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        project_id: Uuid,
+        state_filter: Option<&str>,
+        cursor: Option<&str>,
+        limit: Option<i64>,
+        include_synthetic: bool,
         now_epoch_secs: u64,
     ) -> Result<RunListPage, ApiError> {
         let org_uuid = self
@@ -474,6 +602,17 @@ impl PgQueueService {
             )
             .await?;
 
+        let state_norm = match state_filter {
+            Some(s) if !s.trim().is_empty() => {
+                let up = s.trim().to_ascii_uppercase();
+                match up.as_str() {
+                    "QUEUED" | "RUNNING" | "PASS" | "FAIL" | "INCONCLUSIVE" | "ERROR" => Some(up),
+                    _ => return Err(ApiError::BadRequest("unsupported state filter")),
+                }
+            }
+            _ => None,
+        };
+
         let bounded_limit = limit.unwrap_or(20).clamp(1, MAX_PAGE_LIMIT);
         let parsed_cursor = match cursor {
             Some(c) if !c.trim().is_empty() => Some(decode_cursor(c)?),
@@ -491,36 +630,81 @@ impl PgQueueService {
         )
         .await?;
 
-        let rows = match parsed_cursor {
-            Some((cursor_ts, cursor_id)) => {
+        let rows = match (parsed_cursor, state_norm) {
+            (Some((cursor_ts, cursor_id)), Some(st)) => {
                 sqlx::query(
                     "SELECT id, org_id, project_id, rule_version_id, target_version_id,
                             deployment_id, state::text AS state, attempt_id, terminal_reason,
                             created_at, queue_expires_at, lease_expires_at, deadline_at, terminal_at
                      FROM verifystack.runs
                      WHERE project_id = $1
-                       AND (created_at, id) < ($2, $3)
+                       AND state = $2::verifystack.run_state
+                       AND ($3 OR is_synthetic = false)
+                       AND (created_at, id) < ($4, $5)
                      ORDER BY created_at DESC, id DESC
-                     LIMIT $4",
+                     LIMIT $6",
                 )
                 .bind(project_id)
+                .bind(st)
+                .bind(include_synthetic)
                 .bind(cursor_ts)
                 .bind(cursor_id)
                 .bind(bounded_limit + 1)
                 .fetch_all(&mut *tx)
                 .await
             }
-            None => {
+            (None, Some(st)) => {
                 sqlx::query(
                     "SELECT id, org_id, project_id, rule_version_id, target_version_id,
                             deployment_id, state::text AS state, attempt_id, terminal_reason,
                             created_at, queue_expires_at, lease_expires_at, deadline_at, terminal_at
                      FROM verifystack.runs
                      WHERE project_id = $1
+                       AND state = $2::verifystack.run_state
+                       AND ($3 OR is_synthetic = false)
                      ORDER BY created_at DESC, id DESC
-                     LIMIT $2",
+                     LIMIT $4",
                 )
                 .bind(project_id)
+                .bind(st)
+                .bind(include_synthetic)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+            (Some((cursor_ts, cursor_id)), None) => {
+                sqlx::query(
+                    "SELECT id, org_id, project_id, rule_version_id, target_version_id,
+                            deployment_id, state::text AS state, attempt_id, terminal_reason,
+                            created_at, queue_expires_at, lease_expires_at, deadline_at, terminal_at
+                     FROM verifystack.runs
+                     WHERE project_id = $1
+                       AND ($2 OR is_synthetic = false)
+                       AND (created_at, id) < ($3, $4)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $5",
+                )
+                .bind(project_id)
+                .bind(include_synthetic)
+                .bind(cursor_ts)
+                .bind(cursor_id)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+            (None, None) => {
+                sqlx::query(
+                    "SELECT id, org_id, project_id, rule_version_id, target_version_id,
+                            deployment_id, state::text AS state, attempt_id, terminal_reason,
+                            created_at, queue_expires_at, lease_expires_at, deadline_at, terminal_at
+                     FROM verifystack.runs
+                     WHERE project_id = $1
+                       AND ($2 OR is_synthetic = false)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $3",
+                )
+                .bind(project_id)
+                .bind(include_synthetic)
                 .bind(bounded_limit + 1)
                 .fetch_all(&mut *tx)
                 .await
@@ -658,6 +842,396 @@ impl PgQueueService {
         })
     }
 
+    /// Reads bounded evidence record (`run_results`) for an authorized run.
+    pub async fn get_run_evidence(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        run_id: Uuid,
+        include_synthetic: bool,
+        now_epoch_secs: u64,
+    ) -> Result<RunResultSummary, ApiError> {
+        let meta = self
+            .resolve_run_scope(run_id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let org_scope =
+            OrganizationScope::parse(&meta.0.to_string()).map_err(|_| ApiError::NotFound)?;
+        let project_scope =
+            ProjectScope::parse(&meta.1.to_string()).map_err(|_| ApiError::NotFound)?;
+
+        let authz = self
+            .auth
+            .authorize_project_action(
+                principal,
+                Permission::ReadAuthorizedResults,
+                &ApprovalContext {
+                    org_id: org_scope,
+                    project_id: project_scope,
+                    resource_id: None,
+                    target_id: None,
+                    attempt_id: None,
+                    now_epoch_secs,
+                },
+            )
+            .await?;
+
+        let mut tx = PgTxContext::begin(
+            &self.pool,
+            PgTxScope::TenantOp {
+                principal,
+                org_id: authz.org_id,
+                project_id: authz.project_id,
+                user_id: authz.user_id,
+            },
+        )
+        .await?;
+
+        let row = sqlx::query(
+            "SELECT run_id, attempt_id, outcome::text AS outcome, reason,
+                    observed_violation, evidence_hash, signing_status::text AS signing_status,
+                    evidence_json, created_at
+             FROM verifystack.run_results
+             WHERE run_id = $1 AND project_id = $2 AND ($3 OR is_synthetic = false)",
+        )
+        .bind(run_id)
+        .bind(authz.project_id)
+        .bind(include_synthetic)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| sanitize_sqlx_error(&e))?
+        .ok_or(ApiError::NotFound)?;
+        let _ = tx.commit().await;
+
+        row_to_run_result_summary(&row)
+    }
+
+    /// Computes server-side project summary counts (`PASS`, `FAIL`, `INCONCLUSIVE`, `ERROR`, active queue).
+    pub async fn get_project_dashboard_summary(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        project_id: Uuid,
+        include_synthetic: bool,
+        now_epoch_secs: u64,
+    ) -> Result<DashboardSummary, ApiError> {
+        let org_uuid = self
+            .auth
+            .resolve_project_org(project_id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let org_scope =
+            OrganizationScope::parse(&org_uuid.to_string()).map_err(|_| ApiError::NotFound)?;
+        let project_scope =
+            ProjectScope::parse(&project_id.to_string()).map_err(|_| ApiError::NotFound)?;
+
+        let authz = self
+            .auth
+            .authorize_project_action(
+                principal,
+                Permission::ReadAuthorizedResults,
+                &ApprovalContext {
+                    org_id: org_scope,
+                    project_id: project_scope,
+                    resource_id: None,
+                    target_id: None,
+                    attempt_id: None,
+                    now_epoch_secs,
+                },
+            )
+            .await?;
+
+        let mut tx = PgTxContext::begin(
+            &self.pool,
+            PgTxScope::TenantOp {
+                principal,
+                org_id: authz.org_id,
+                project_id: authz.project_id,
+                user_id: authz.user_id,
+            },
+        )
+        .await?;
+
+        let row = sqlx::query(
+            "SELECT
+                COUNT(*)::int8 AS total_runs,
+                COUNT(*) FILTER (WHERE state = 'PASS')::int8 AS pass_count,
+                COUNT(*) FILTER (WHERE state = 'FAIL')::int8 AS fail_count,
+                COUNT(*) FILTER (WHERE state = 'INCONCLUSIVE')::int8 AS inconclusive_count,
+                COUNT(*) FILTER (WHERE state = 'ERROR')::int8 AS error_count,
+                COUNT(*) FILTER (WHERE state = 'QUEUED')::int8 AS queued_count,
+                COUNT(*) FILTER (WHERE state = 'RUNNING')::int8 AS running_count,
+                MAX(created_at) AS last_run_at
+             FROM verifystack.runs
+             WHERE project_id = $1 AND ($2 OR is_synthetic = false)",
+        )
+        .bind(project_id)
+        .bind(include_synthetic)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| sanitize_sqlx_error(&e))?;
+        let _ = tx.commit().await;
+
+        row_to_dashboard_summary(project_id, &row)
+    }
+
+    /// Computes organization-scoped aggregate dashboard metrics across active member projects (`OrgRead` RLS).
+    pub async fn get_org_dashboard_summary(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        org_id: Uuid,
+        include_synthetic: bool,
+    ) -> Result<DashboardSummary, ApiError> {
+        let user_id = self.auth.authorize_org_read(principal, org_id).await?;
+        let mut tx = PgTxContext::begin(&self.pool, PgTxScope::OrgRead { org_id, user_id }).await?;
+
+        let row = if include_synthetic {
+            sqlx::query(
+                "SELECT
+                    COUNT(*)::int8 AS total_runs,
+                    COUNT(*) FILTER (WHERE state = 'PASS')::int8 AS pass_count,
+                    COUNT(*) FILTER (WHERE state = 'FAIL')::int8 AS fail_count,
+                    COUNT(*) FILTER (WHERE state = 'INCONCLUSIVE')::int8 AS inconclusive_count,
+                    COUNT(*) FILTER (WHERE state = 'ERROR')::int8 AS error_count,
+                    COUNT(*) FILTER (WHERE state = 'QUEUED')::int8 AS queued_count,
+                    COUNT(*) FILTER (WHERE state = 'RUNNING')::int8 AS running_count,
+                    MAX(created_at) AS last_run_at
+                 FROM verifystack.runs
+                 WHERE org_id = $1",
+            )
+            .bind(org_id)
+            .fetch_one(&mut *tx)
+            .await
+        } else {
+            sqlx::query(
+                "SELECT
+                    COUNT(*)::int8 AS total_runs,
+                    COUNT(*) FILTER (WHERE state = 'PASS')::int8 AS pass_count,
+                    COUNT(*) FILTER (WHERE state = 'FAIL')::int8 AS fail_count,
+                    COUNT(*) FILTER (WHERE state = 'INCONCLUSIVE')::int8 AS inconclusive_count,
+                    COUNT(*) FILTER (WHERE state = 'ERROR')::int8 AS error_count,
+                    COUNT(*) FILTER (WHERE state = 'QUEUED')::int8 AS queued_count,
+                    COUNT(*) FILTER (WHERE state = 'RUNNING')::int8 AS running_count,
+                    MAX(created_at) AS last_run_at
+                 FROM verifystack.runs
+                 WHERE org_id = $1 AND is_synthetic = false",
+            )
+            .bind(org_id)
+            .fetch_one(&mut *tx)
+            .await
+        }
+        .map_err(|e| sanitize_sqlx_error(&e))?;
+        let _ = tx.commit().await;
+
+        row_to_dashboard_summary(org_id, &row)
+    }
+
+    /// Lists bounded organization projects visible to the authenticated human principal (`limit <= 100`).
+    pub async fn list_org_projects(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        org_id: Uuid,
+        cursor: Option<&str>,
+        limit: Option<i64>,
+        include_synthetic: bool,
+    ) -> Result<ProjectListPage, ApiError> {
+        let user_id = self.auth.authorize_org_read(principal, org_id).await?;
+        let bounded_limit = limit.unwrap_or(20).clamp(1, MAX_PAGE_LIMIT);
+        let parsed_cursor = match cursor {
+            Some(c) if !c.trim().is_empty() => Some(decode_cursor(c)?),
+            _ => None,
+        };
+
+        let mut tx = PgTxContext::begin(&self.pool, PgTxScope::OrgRead { org_id, user_id }).await?;
+        let rows = match parsed_cursor {
+            Some((cts, cid)) => {
+                sqlx::query(
+                    "SELECT id, org_id, slug, name, status::text AS status, created_at
+                     FROM verifystack.projects
+                     WHERE org_id = $1
+                       AND ($2 OR is_synthetic = false)
+                       AND (created_at, id) < ($3, $4)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $5",
+                )
+                .bind(org_id)
+                .bind(include_synthetic)
+                .bind(cts)
+                .bind(cid)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+            None => {
+                sqlx::query(
+                    "SELECT id, org_id, slug, name, status::text AS status, created_at
+                     FROM verifystack.projects
+                     WHERE org_id = $1
+                       AND ($2 OR is_synthetic = false)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $3",
+                )
+                .bind(org_id)
+                .bind(include_synthetic)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+        }
+        .map_err(|e| sanitize_sqlx_error(&e))?;
+        let _ = tx.commit().await;
+
+        let mut items: Vec<ProjectListItem> =
+            Vec::with_capacity(rows.len().min(bounded_limit as usize));
+        let mut next_cursor = None;
+        for (idx, row) in rows.into_iter().enumerate() {
+            let item = ProjectListItem {
+                project_id: row.try_get("id").map_err(|e| sanitize_sqlx_error(&e))?,
+                org_id: row.try_get("org_id").map_err(|e| sanitize_sqlx_error(&e))?,
+                slug: row.try_get("slug").map_err(|e| sanitize_sqlx_error(&e))?,
+                name: row.try_get("name").map_err(|e| sanitize_sqlx_error(&e))?,
+                status: row.try_get("status").map_err(|e| sanitize_sqlx_error(&e))?,
+                created_at: row
+                    .try_get("created_at")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+            };
+            if idx == bounded_limit as usize {
+                if let Some(prev) = items.last() {
+                    next_cursor = Some(encode_cursor(prev.created_at, prev.project_id));
+                }
+                break;
+            }
+            items.push(item);
+        }
+
+        Ok(ProjectListPage { items, next_cursor })
+    }
+
+    /// Keyset-paginated project audit event retrieval (`limit <= 100`).
+    pub async fn list_project_audit_events(
+        &self,
+        principal: &AuthenticatedPrincipal,
+        project_id: Uuid,
+        cursor: Option<&str>,
+        limit: Option<i64>,
+        include_synthetic: bool,
+        now_epoch_secs: u64,
+    ) -> Result<AuditListPage, ApiError> {
+        let org_uuid = self
+            .auth
+            .resolve_project_org(project_id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        let org_scope =
+            OrganizationScope::parse(&org_uuid.to_string()).map_err(|_| ApiError::NotFound)?;
+        let project_scope =
+            ProjectScope::parse(&project_id.to_string()).map_err(|_| ApiError::NotFound)?;
+
+        let authz = self
+            .auth
+            .authorize_project_action(
+                principal,
+                Permission::ReadAuthorizedResults,
+                &ApprovalContext {
+                    org_id: org_scope,
+                    project_id: project_scope,
+                    resource_id: None,
+                    target_id: None,
+                    attempt_id: None,
+                    now_epoch_secs,
+                },
+            )
+            .await?;
+
+        let bounded_limit = limit.unwrap_or(20).clamp(1, MAX_PAGE_LIMIT);
+        let parsed_cursor = match cursor {
+            Some(c) if !c.trim().is_empty() => Some(decode_cursor(c)?),
+            _ => None,
+        };
+
+        let mut tx = PgTxContext::begin(
+            &self.pool,
+            PgTxScope::TenantOp {
+                principal,
+                org_id: authz.org_id,
+                project_id: authz.project_id,
+                user_id: authz.user_id,
+            },
+        )
+        .await?;
+
+        let rows = match parsed_cursor {
+            Some((cts, cid)) => {
+                sqlx::query(
+                    "SELECT id, org_id, project_id, actor_ref, action, object_ref, metadata_json, created_at
+                     FROM verifystack.audit_events
+                     WHERE project_id = $1
+                       AND ($2 OR is_synthetic = false)
+                       AND (created_at, id) < ($3, $4)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $5",
+                )
+                .bind(project_id)
+                .bind(include_synthetic)
+                .bind(cts)
+                .bind(cid)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+            None => {
+                sqlx::query(
+                    "SELECT id, org_id, project_id, actor_ref, action, object_ref, metadata_json, created_at
+                     FROM verifystack.audit_events
+                     WHERE project_id = $1
+                       AND ($2 OR is_synthetic = false)
+                     ORDER BY created_at DESC, id DESC
+                     LIMIT $3",
+                )
+                .bind(project_id)
+                .bind(include_synthetic)
+                .bind(bounded_limit + 1)
+                .fetch_all(&mut *tx)
+                .await
+            }
+        }
+        .map_err(|e| sanitize_sqlx_error(&e))?;
+        let _ = tx.commit().await;
+
+        let mut items: Vec<AuditEventItem> =
+            Vec::with_capacity(rows.len().min(bounded_limit as usize));
+        let mut next_cursor = None;
+        for (idx, row) in rows.into_iter().enumerate() {
+            let item = AuditEventItem {
+                id: row.try_get("id").map_err(|e| sanitize_sqlx_error(&e))?,
+                org_id: row.try_get("org_id").map_err(|e| sanitize_sqlx_error(&e))?,
+                project_id: row
+                    .try_get("project_id")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+                actor_ref: row
+                    .try_get("actor_ref")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+                action: row.try_get("action").map_err(|e| sanitize_sqlx_error(&e))?,
+                object_ref: row
+                    .try_get("object_ref")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+                metadata_json: row
+                    .try_get("metadata_json")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+                created_at: row
+                    .try_get("created_at")
+                    .map_err(|e| sanitize_sqlx_error(&e))?,
+            };
+            if idx == bounded_limit as usize {
+                if let Some(prev) = items.last() {
+                    next_cursor = Some(encode_cursor(prev.created_at, prev.id));
+                }
+                break;
+            }
+            items.push(item);
+        }
+
+        Ok(AuditListPage { items, next_cursor })
+    }
+
     /// Deadlock-free atomic job claim (`execution_slots` -> `runs` -> `active_target_slots`),
     /// retrying cleanly under bounded contention when a concurrent worker locks a sibling run for
     /// the same `concurrency_target_key` before `active_target_slots` commits.
@@ -725,6 +1299,7 @@ impl PgQueueService {
               AND ra.project_id = r.project_id
               AND ra.target_version_id = r.target_version_id
              WHERE r.state = 'QUEUED'
+               AND r.is_synthetic = false
                AND r.queue_expires_at > pg_catalog.now()
                AND ra.active = true
                AND ra.revoked_at IS NULL
@@ -1107,9 +1682,10 @@ impl PgQueueService {
 
         // Lock run row FOR UPDATE first inside worker_claim scope.
         let run_row = sqlx::query(
-            "SELECT org_id, project_id, rule_version_id, target_version_id, deployment_id,
-                    plan_hash, state::text AS state, worker_id, attempt_id,
-                    lease_expires_at, deadline_at, pg_catalog.now() AS db_now
+            "SELECT org_id, project_id, rule_version_id, target_version_id,
+                    owner_actor_version_id, challenger_actor_version_id, deployment_id,
+                    cedar_policy_id, plan_hash, state::text AS state, worker_id, attempt_id,
+                    claimed_at, created_at, lease_expires_at, deadline_at, pg_catalog.now() AS db_now
              FROM verifystack.runs
              WHERE id = $1
              FOR UPDATE",
@@ -1132,6 +1708,18 @@ impl PgQueueService {
         let target_version_id: Uuid = run_row
             .try_get("target_version_id")
             .map_err(|e| sanitize_sqlx_error(&e))?;
+        let owner_actor_version_id: Uuid = run_row
+            .try_get("owner_actor_version_id")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
+        let challenger_actor_version_id: Uuid = run_row
+            .try_get("challenger_actor_version_id")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
+        let deployment_id: Uuid = run_row
+            .try_get("deployment_id")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
+        let cedar_policy_id: Option<Uuid> = run_row
+            .try_get("cedar_policy_id")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
         let plan_hash: String = run_row
             .try_get("plan_hash")
             .map_err(|e| sanitize_sqlx_error(&e))?;
@@ -1144,6 +1732,10 @@ impl PgQueueService {
         let attempt_id: Option<Uuid> = run_row
             .try_get("attempt_id")
             .map_err(|e| sanitize_sqlx_error(&e))?;
+        let claimed_at: Option<OffsetDateTime> = row_opt_ts(&run_row, "claimed_at")?;
+        let created_at: OffsetDateTime = run_row
+            .try_get("created_at")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
         let lease_expires_at: Option<OffsetDateTime> = row_opt_ts(&run_row, "lease_expires_at")?;
         let deadline_at: Option<OffsetDateTime> = row_opt_ts(&run_row, "deadline_at")?;
         let db_now: OffsetDateTime = run_row
@@ -1151,6 +1743,9 @@ impl PgQueueService {
             .map_err(|e| sanitize_sqlx_error(&e))?;
 
         let obs_digest = compute_observations_digest(&req.observations)?;
+        let req_probes_canon = canonicalize_serializable(&req.observations.probes)
+            .map_err(|_| ApiError::Unprocessable("probe observations cannot be canonicalized"))?;
+        let req_probes_hash = sha256_hex(req_probes_canon.as_bytes());
 
         // Idempotent duplicate completion vs stale fencing check.
         if state != "RUNNING" {
@@ -1163,6 +1758,7 @@ impl PgQueueService {
                     project_id,
                     req.attempt_id,
                     &obs_digest,
+                    &req_probes_hash,
                 )
                 .await?
                 {
@@ -1262,9 +1858,166 @@ impl PgQueueService {
         }
 
         // Authoritative deterministic verdict computation (`vs-runner` NEVER chooses PASS/FAIL).
-        let verdict: VerificationResult = evaluate(&plan, &eval_obs);
-        let outcome_str = outcome_db_str(verdict.outcome);
-        let reason_str = format!("{:?}", verdict.reason);
+        let mut verdict: VerificationResult = evaluate(&plan, &eval_obs);
+
+        // Load deployment metadata + trusted actors + project Cedar policy for W06/W09 binding.
+        let deploy_row = sqlx::query(
+            "SELECT artifact_digest, revision, provenance_status::text AS provenance_status
+             FROM verifystack.deployments
+             WHERE project_id = $1 AND id = $2",
+        )
+        .bind(project_id)
+        .bind(deployment_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| sanitize_sqlx_error(&e))?;
+        let dep_digest: String = deploy_row
+            .try_get("artifact_digest")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
+        let dep_revision: String = deploy_row
+            .try_get("revision")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
+        let dep_prov_raw: String = deploy_row
+            .try_get("provenance_status")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
+        let dep_provenance = match dep_prov_raw.as_str() {
+            "trusted_controller" | "verified" => ProvenanceKind::Verified,
+            "caller_declared" => ProvenanceKind::CallerDeclared,
+            _ => ProvenanceKind::LocalUntrusted,
+        };
+
+        let owner_actor_row = sqlx::query(
+            "SELECT expected_subject, expected_tenant
+             FROM verifystack.actor_versions
+             WHERE project_id = $1 AND id = $2",
+        )
+        .bind(project_id)
+        .bind(owner_actor_version_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| sanitize_sqlx_error(&e))?;
+        let owner_subject: String = owner_actor_row
+            .try_get("expected_subject")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
+        let owner_tenant: String = owner_actor_row
+            .try_get("expected_tenant")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
+
+        let chall_actor_row = sqlx::query(
+            "SELECT expected_subject, expected_tenant
+             FROM verifystack.actor_versions
+             WHERE project_id = $1 AND id = $2",
+        )
+        .bind(project_id)
+        .bind(challenger_actor_version_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| sanitize_sqlx_error(&e))?;
+        let chall_subject: String = chall_actor_row
+            .try_get("expected_subject")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
+        let chall_tenant: String = chall_actor_row
+            .try_get("expected_tenant")
+            .map_err(|e| sanitize_sqlx_error(&e))?;
+
+        let cedar_pkg = load_cedar_policy_for_run(&mut tx, project_id, cedar_policy_id).await?;
+        let expected_cedar_sha =
+            cedar_policy_sha256(&cedar_pkg.policy_text, &cedar_pkg.schema_json);
+        let cedar_entity_input = CedarEntityInput {
+            owner_actor: CedarActorMetadata {
+                tenant_id: owner_tenant,
+                subject: owner_subject.clone(),
+                active: true,
+            },
+            challenger_actor: CedarActorMetadata {
+                tenant_id: chall_tenant,
+                subject: chall_subject.clone(),
+                active: true,
+            },
+            owner_resource: CedarResourceMetadata {
+                tenant_id: eval_obs
+                    .context
+                    .pre
+                    .as_ref()
+                    .map(|p| p.owner.tenant_id.clone())
+                    .unwrap_or_else(|| "tenant_b".to_owned()),
+                owner_subject,
+                resource_id: rule.owner_path.as_str().to_owned(),
+            },
+            challenger_resource: CedarResourceMetadata {
+                tenant_id: eval_obs
+                    .context
+                    .pre
+                    .as_ref()
+                    .map(|p| p.challenger.tenant_id.clone())
+                    .unwrap_or_else(|| "tenant_a".to_owned()),
+                owner_subject: chall_subject,
+                resource_id: rule.challenger_path.as_str().to_owned(),
+            },
+        };
+
+        let cedar_binding = match evaluate_tenant_isolation_policy(
+            &cedar_pkg,
+            project_id,
+            Some(cedar_pkg.version),
+            Some(&expected_cedar_sha),
+            &cedar_entity_input,
+        ) {
+            Ok(report) => {
+                if !report.expected_matches_isolation {
+                    verdict.outcome = VerificationOutcome::Error;
+                    verdict.reason = ReasonCode::InvalidContext;
+                    verdict.blocks_release = true;
+                } else if verdict.outcome == VerificationOutcome::Pass {
+                    let p1_status = eval_obs.probes.first().and_then(|p| p.status).unwrap_or(0);
+                    let p2_status = eval_obs.probes.get(1).and_then(|p| p.status).unwrap_or(0);
+                    let p3_status = eval_obs.probes.get(2).and_then(|p| p.status).unwrap_or(0);
+                    let p3_marker = eval_obs
+                        .probes
+                        .get(2)
+                        .and_then(|p| p.protected_marker_seen)
+                        .unwrap_or(false);
+                    if !compare_cedar_with_observed(
+                        &report, p1_status, p2_status, p3_status, p3_marker,
+                    ) {
+                        verdict.outcome = VerificationOutcome::Inconclusive;
+                        verdict.reason = ReasonCode::InvalidContext;
+                        verdict.blocks_release = true;
+                    }
+                }
+                CedarEvidenceBinding {
+                    policy_id: Some(cedar_pkg.policy_id),
+                    policy_key: report.policy_key,
+                    policy_version: report.policy_version,
+                    policy_sha256: report.policy_sha256,
+                    owner_decision: report.scenario.owner_own.as_str().to_owned(),
+                    challenger_own_decision: report.scenario.challenger_own.as_str().to_owned(),
+                    cross_tenant_decision: report.scenario.cross_tenant.as_str().to_owned(),
+                    diagnostics_clean: report.diagnostics.is_empty() && report.schema_valid,
+                }
+            }
+            Err(_) => {
+                // Fail closed: Cedar evaluation/validation error MUST NEVER produce PASS.
+                if verdict.outcome == VerificationOutcome::Pass {
+                    verdict.outcome = VerificationOutcome::Error;
+                    verdict.reason = ReasonCode::InvalidContext;
+                    verdict.blocks_release = true;
+                }
+                CedarEvidenceBinding {
+                    policy_id: Some(cedar_pkg.policy_id),
+                    policy_key: cedar_pkg.policy_key.clone(),
+                    policy_version: cedar_pkg.version,
+                    policy_sha256: cedar_pkg.sha256.clone(),
+                    owner_decision: CedarDecision::Deny.as_str().to_owned(),
+                    challenger_own_decision: CedarDecision::Deny.as_str().to_owned(),
+                    cross_tenant_decision: CedarDecision::Deny.as_str().to_owned(),
+                    diagnostics_clean: false,
+                }
+            }
+        };
+
+        let outcome_str = verdict.outcome.as_str();
+        let reason_str = verdict.reason.as_str().to_owned();
 
         // Insert sanitized probe observations (1..=5).
         for obs in &eval_obs.probes {
@@ -1292,22 +2045,79 @@ impl PgQueueService {
             .map_err(|e| sanitize_sqlx_error(&e))?;
         }
 
-        let evidence_json = json!({
-            "run_id": run_id,
-            "project_id": project_id,
-            "attempt_id": req.attempt_id,
-            "rule_sha256": rule_sha256,
-            "plan_hash": plan_hash,
-            "outcome": outcome_str,
-            "reason": reason_str,
-            "observed_violation": verdict.observed_violation,
-            "observations_digest": obs_digest,
-            "probe_count": eval_obs.probes.len(),
-            "approvals_active_at_completion": approvals_still_active,
-        });
-        let evidence_canon = canonicalize_serializable(&evidence_json)
+        let started_ts = claimed_at.unwrap_or(created_at);
+        let started_at_str = started_ts
+            .format(&Rfc3339)
             .map_err(|_| ApiError::Database(DatabaseError::IntegrityViolation))?;
-        let evidence_hash = sha256_hex(evidence_canon.as_bytes());
+        let completed_at_str = if db_now >= started_ts {
+            db_now
+        } else {
+            started_ts
+        }
+        .format(&Rfc3339)
+        .map_err(|_| ApiError::Database(DatabaseError::IntegrityViolation))?;
+
+        let fixture_revision = eval_obs
+            .context
+            .pre
+            .as_ref()
+            .map(|c| c.owner.fixture_revision.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "fixture-v2".to_owned());
+
+        let obs_entries: Vec<EvidenceObservationEntry> = eval_obs
+            .probes
+            .iter()
+            .map(|p| EvidenceObservationEntry {
+                ordinal: p.ordinal,
+                status: p.status.unwrap_or(0),
+                control_ok: p.control_ok,
+                denial_match: p.denial_match,
+                protected_marker_seen: p.protected_marker_seen,
+                complete: p.inspection_complete,
+                latency_ms: p.latency_ms,
+                failure_kind: p.transport_error.map(|e| format!("{e:?}")),
+            })
+            .collect();
+
+        let manifest = EvidenceManifestV2 {
+            schema_version: 2,
+            run_id,
+            project_id,
+            rule_version_id,
+            rule_sha256: rule_sha256.clone(),
+            plan_sha256: plan_hash.clone(),
+            target_version_id,
+            actor_versions: [owner_actor_version_id, challenger_actor_version_id],
+            deployment: DeploymentEvidenceMeta {
+                deployment_id: Some(deployment_id),
+                artifact_digest: dep_digest,
+                revision: dep_revision,
+                provenance: dep_provenance,
+            },
+            fixture_revision,
+            runner_image_digest:
+                "sha256:0000000000000000000000000000000000000000000000000000000000000000".to_owned(),
+            cedar: Some(cedar_binding),
+            context: EvidenceContextSummary {
+                pre_valid: verdict.context_pre_valid,
+                post_valid: verdict.context_post_valid,
+                distinct_tenants: verdict.distinct_tenants,
+                revision_stable: verdict.revision_stable,
+            },
+            observations: obs_entries,
+            outcome: verdict.outcome,
+            reason: verdict.reason,
+            observed_violation: verdict.observed_violation,
+            scope: "Specified actors, fixtures, rule and deployment only".to_owned(),
+            started_at: started_at_str,
+            completed_at: completed_at_str,
+        };
+        let envelope = EvidenceEnvelope::seal(manifest)
+            .map_err(|_| ApiError::Database(DatabaseError::IntegrityViolation))?;
+        let evidence_json = serde_json::to_value(&envelope.manifest)
+            .map_err(|_| ApiError::Database(DatabaseError::IntegrityViolation))?;
+        let evidence_hash = envelope.evidence_hash;
 
         sqlx::query(
             "INSERT INTO verifystack.run_results
@@ -1441,6 +2251,7 @@ async fn fetch_existing_completion(
     project_id: Uuid,
     attempt_id: Uuid,
     obs_digest: &str,
+    req_probes_hash: &str,
 ) -> Result<Option<CompleteJobResponse>, ApiError> {
     let row_opt = sqlx::query(
         "SELECT outcome::text AS outcome, reason, observed_violation, evidence_hash, evidence_json
@@ -1460,11 +2271,45 @@ async fn fetch_existing_completion(
     let evidence_json: Value = row
         .try_get("evidence_json")
         .map_err(|e| sanitize_sqlx_error(&e))?;
-    let existing_digest = evidence_json
-        .get("observations_digest")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    if existing_digest != obs_digest {
+
+    // Compare against stored probe_observations rows first (ManifestV2 omits observations_digest),
+    // falling back to legacy `observations_digest` if present.
+    let obs_rows = sqlx::query(
+        "SELECT sanitized_json
+         FROM verifystack.probe_observations
+         WHERE run_id = $1 AND project_id = $2 AND attempt_id = $3
+         ORDER BY ordinal ASC",
+    )
+    .bind(run_id)
+    .bind(project_id)
+    .bind(attempt_id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|e| sanitize_sqlx_error(&e))?;
+
+    let matches_stored = if !obs_rows.is_empty() {
+        let mut stored_probes = Vec::with_capacity(obs_rows.len());
+        for obs_row in obs_rows {
+            let val: Value = obs_row
+                .try_get("sanitized_json")
+                .map_err(|e| sanitize_sqlx_error(&e))?;
+            let probe: ProbeObservation = serde_json::from_value(val)
+                .map_err(|_| ApiError::Database(DatabaseError::IntegrityViolation))?;
+            stored_probes.push(probe);
+        }
+        let stored_canon = canonicalize_serializable(&stored_probes)
+            .map_err(|_| ApiError::Database(DatabaseError::IntegrityViolation))?;
+        let stored_probe_hash = sha256_hex(stored_canon.as_bytes());
+        stored_probe_hash == req_probes_hash
+    } else {
+        let existing_digest = evidence_json
+            .get("observations_digest")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        existing_digest == obs_digest
+    };
+
+    if !matches_stored {
         return Err(ApiError::Conflict(
             "idempotent completion rejected: observations differ from recorded terminal result",
         ));
@@ -1524,24 +2369,110 @@ fn validate_idempotency_key(key: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn compute_request_hash(
+fn compute_request_hash_with_cedar(
     project_id: Uuid,
     req: &CreateRunRequest,
     plan_hash: &str,
+    cedar_policy_id: Option<Uuid>,
 ) -> Result<String, ApiError> {
-    let payload = json!({
-        "project_id": project_id,
-        "org_id": req.org_id,
-        "rule_version_id": req.rule_version_id,
-        "target_version_id": req.target_version_id,
-        "owner_actor_version_id": req.owner_actor_version_id,
-        "challenger_actor_version_id": req.challenger_actor_version_id,
-        "deployment_id": req.deployment_id,
-        "plan_hash": plan_hash,
-    });
+    let payload = if let Some(cp_id) = cedar_policy_id {
+        json!({
+            "project_id": project_id,
+            "org_id": req.org_id,
+            "rule_version_id": req.rule_version_id,
+            "target_version_id": req.target_version_id,
+            "owner_actor_version_id": req.owner_actor_version_id,
+            "challenger_actor_version_id": req.challenger_actor_version_id,
+            "deployment_id": req.deployment_id,
+            "plan_hash": plan_hash,
+            "cedar_policy_id": cp_id,
+        })
+    } else {
+        json!({
+            "project_id": project_id,
+            "org_id": req.org_id,
+            "rule_version_id": req.rule_version_id,
+            "target_version_id": req.target_version_id,
+            "owner_actor_version_id": req.owner_actor_version_id,
+            "challenger_actor_version_id": req.challenger_actor_version_id,
+            "deployment_id": req.deployment_id,
+            "plan_hash": plan_hash,
+        })
+    };
     let canon = canonicalize_serializable(&payload)
         .map_err(|_| ApiError::Unprocessable("failed to canonicalize run request"))?;
     Ok(sha256_hex(canon.as_bytes()))
+}
+
+async fn load_cedar_policy_for_run(
+    tx: &mut Transaction<'static, Postgres>,
+    project_id: Uuid,
+    cedar_policy_id: Option<Uuid>,
+) -> Result<CedarPolicyPackage, ApiError> {
+    let row_opt = if let Some(cp_id) = cedar_policy_id {
+        Some(
+            sqlx::query(
+                "SELECT id, project_id, policy_key, version, policy_text, schema_json, sha256
+                 FROM verifystack.cedar_policies
+                 WHERE project_id = $1 AND id = $2",
+            )
+            .bind(project_id)
+            .bind(cp_id)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|e| sanitize_sqlx_error(&e))?
+            .ok_or(ApiError::Unprocessable(
+                "bound cedar_policy_id not found in project",
+            ))?,
+        )
+    } else {
+        sqlx::query(
+            "SELECT id, project_id, policy_key, version, policy_text, schema_json, sha256
+             FROM verifystack.cedar_policies
+             WHERE project_id = $1
+             ORDER BY created_at DESC, version DESC
+             LIMIT 1",
+        )
+        .bind(project_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|e| sanitize_sqlx_error(&e))?
+    };
+
+    if let Some(row) = row_opt {
+        return Ok(CedarPolicyPackage {
+            policy_id: row.try_get("id").map_err(|e| sanitize_sqlx_error(&e))?,
+            project_id: row
+                .try_get("project_id")
+                .map_err(|e| sanitize_sqlx_error(&e))?,
+            policy_key: row
+                .try_get("policy_key")
+                .map_err(|e| sanitize_sqlx_error(&e))?,
+            version: row
+                .try_get("version")
+                .map_err(|e| sanitize_sqlx_error(&e))?,
+            policy_text: row
+                .try_get("policy_text")
+                .map_err(|e| sanitize_sqlx_error(&e))?,
+            schema_json: row
+                .try_get("schema_json")
+                .map_err(|e| sanitize_sqlx_error(&e))?,
+            sha256: row.try_get("sha256").map_err(|e| sanitize_sqlx_error(&e))?,
+        });
+    }
+
+    let schema_json: Value = serde_json::from_str(DEFAULT_TENANT_ISOLATION_SCHEMA_JSON)
+        .map_err(|_| ApiError::Database(DatabaseError::IntegrityViolation))?;
+    let sha256 = cedar_policy_sha256(DEFAULT_TENANT_ISOLATION_POLICY, &schema_json);
+    Ok(CedarPolicyPackage {
+        policy_id: Uuid::nil(),
+        project_id,
+        policy_key: "default-tenant-isolation".to_owned(),
+        version: 1,
+        policy_text: DEFAULT_TENANT_ISOLATION_POLICY.to_owned(),
+        schema_json,
+        sha256,
+    })
 }
 
 fn validate_observation_submission(req: &CompleteJobRequest) -> Result<(), ApiError> {
@@ -1621,13 +2552,37 @@ fn map_queue_insert_error(err: &sqlx::Error) -> ApiError {
     ApiError::Database(sanitize_sqlx_error(err))
 }
 
-const fn outcome_db_str(outcome: VerificationOutcome) -> &'static str {
-    match outcome {
-        VerificationOutcome::Pass => "PASS",
-        VerificationOutcome::Fail => "FAIL",
-        VerificationOutcome::Inconclusive => "INCONCLUSIVE",
-        VerificationOutcome::Error => "ERROR",
-    }
+fn row_to_dashboard_summary(
+    scope_id: Uuid,
+    row: &sqlx::postgres::PgRow,
+) -> Result<DashboardSummary, ApiError> {
+    Ok(DashboardSummary {
+        scope_id,
+        total_runs: row
+            .try_get("total_runs")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        pass_count: row
+            .try_get("pass_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        fail_count: row
+            .try_get("fail_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        inconclusive_count: row
+            .try_get("inconclusive_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        error_count: row
+            .try_get("error_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        queued_count: row
+            .try_get("queued_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        running_count: row
+            .try_get("running_count")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+        last_run_at: row
+            .try_get("last_run_at")
+            .map_err(|e| sanitize_sqlx_error(&e))?,
+    })
 }
 
 fn row_opt_ts(row: &sqlx::postgres::PgRow, col: &str) -> Result<Option<OffsetDateTime>, ApiError> {

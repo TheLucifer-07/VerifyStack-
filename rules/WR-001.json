@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "kind": "tenant_isolation_get",
+  "rule_key": "WR-001",
+  "owner_actor": "TENANT_B",
+  "challenger_actor": "TENANT_A",
+  "owner_path": "/api/winter-relief/allocations/wr_b_001",
+  "challenger_path": "/api/winter-relief/allocations/wr_a_001",
+  "owner_control": {
+    "status": 200,
+    "pointer": "/id",
+    "value": "wr_b_001"
+  },
+  "challenger_control": {
+    "status": 200,
+    "pointer": "/id",
+    "value": "wr_a_001"
+  },
+  "denial": {
+    "status": 403,
+    "code_pointer": "/code",
+    "code_value": "TENANT_ACCESS_DENIED"
+  },
+  "protected_markers": [
+    "synthetic-wr-b-canary-001"
+  ],
+  "context_contract": "fixture_identity_v1"
+}

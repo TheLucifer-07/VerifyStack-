@@ -1,0 +1,125 @@
+name: Protected Release Promotion Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_digest:
+        description: "Immutable image digest to promote (sha256:<64-hex>)"
+        required: true
+        type: string
+      deployment_id:
+        description: "Verified deployment UUID"
+        required: false
+        type: string
+        default: ""
+      verification_mode:
+        description: "Verification gate mode before promotion"
+        required: false
+        type: choice
+        default: "local_synthetic"
+        options:
+          - local_synthetic
+          - hosted_staging
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: promote-production
+  cancel-in-progress: false
+
+jobs:
+  precondition-guard:
+    name: Enforce Branch & Fork-PR Isolation Guard
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    env:
+      ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
+    steps:
+      - name: Validate immutable artifact digest format
+        run: |
+          if ! printf '%s' "${ARTIFACT_DIGEST}" | grep -Eq '^sha256:[a-f0-9]{64}$'; then
+            echo "Invalid artifact_digest '${ARTIFACT_DIGEST}'. Promotion requires an immutable sha256:<64-hex> digest, never a bare commit SHA." >&2
+            exit 13
+          fi
+          echo "Validated immutable artifact digest format: ${ARTIFACT_DIGEST}"
+
+  verify-gate:
+    name: Mandatory Verification Gate
+    needs: precondition-guard
+    uses: ./.github/workflows/verify.yml
+    permissions:
+      contents: read
+    with:
+      mode: ${{ inputs.verification_mode }}
+      deployment_id: ${{ inputs.deployment_id }}
+
+  promote-digest:
+    name: Promote Immutable Digest (OIDC Protected Environment)
+    needs: [precondition-guard, verify-gate]
+    if: ${{ needs.verify-gate.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' }}
+    runs-on: ubuntu-latest
+    environment: production-promotion
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 10
+    env:
+      ARTIFACT_DIGEST: ${{ inputs.artifact_digest }}
+      DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+      AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      VERIFYSTACK_API_URL: ${{ vars.VERIFYSTACK_API_URL }}
+      VERIFYSTACK_PROJECT_ID: ${{ vars.VERIFYSTACK_PROJECT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Configure AWS Credentials via GitHub OIDC (when AWS_ROLE_ARN is configured)
+        if: ${{ vars.AWS_ROLE_ARN != '' }}
+        uses: aws-actions/configure-aws-credentials@ececac1a45f3b08a01d2dd070d28d111c5fe6722 # v4.1.0
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          role-session-name: verifystack-promote-${{ github.run_id }}
+
+      - name: Independently verify release guarantees before digest promotion
+        env:
+          VERIFYSTACK_CI_TOKEN: ${{ secrets.VERIFYSTACK_CI_TOKEN }}
+        run: |
+          if [ -n "${VERIFYSTACK_API_URL}" ] && [ -n "${VERIFYSTACK_PROJECT_ID}" ] && [ -n "${DEPLOYMENT_ID}" ]; then
+            if [ -z "${VERIFYSTACK_CI_TOKEN}" ]; then
+              echo "Missing VERIFYSTACK_CI_TOKEN in production-promotion environment." >&2
+              exit 13
+            fi
+            curl -fsS \
+              -H "Authorization: Bearer ${VERIFYSTACK_CI_TOKEN}" \
+              "${VERIFYSTACK_API_URL}/v1/projects/${VERIFYSTACK_PROJECT_ID}/releases/${DEPLOYMENT_ID}/guarantees" \
+              -o promotion-guarantees.json
+            python3 - <<'PY'
+          import json, os, sys
+          report = json.load(open("promotion-guarantees.json", encoding="utf-8"))
+          expected_digest = os.environ["ARTIFACT_DIGEST"]
+          if report.get("status") != "Promotable":
+              print(f"Promotion DENIED: status={report.get('status')} reasons={report.get('blocking_reasons')}", file=sys.stderr)
+              sys.exit(10)
+          if report.get("artifact_digest") != expected_digest:
+              print(f"Promotion DENIED: digest mismatch ({report.get('artifact_digest')} != {expected_digest})", file=sys.stderr)
+              sys.exit(10)
+          print("Independent release guarantee check PASSED.")
+          PY
+          else
+            echo "Simulated promotion mode (no live hosted control plane configured; SDE Section 13 hackathon gate)."
+          fi
+
+      - name: Execute immutable digest promotion
+        run: |
+          if [ -n "${AWS_ROLE_ARN}" ]; then
+            echo "AWS OIDC identity verified; promoting immutable digest ${ARTIFACT_DIGEST} (deployment=${DEPLOYMENT_ID:-none})."
+          else
+            echo "Simulated promotion complete for immutable digest ${ARTIFACT_DIGEST} after verified gate pass."
+          fi

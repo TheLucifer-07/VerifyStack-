@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::models::{Invoice, Principal};
+use crate::models::{Invoice, Principal, WinterReliefAllocation};
 
 /// Canonical alias for the owner actor (`TENANT_B`, SDE Section 5.1).
 pub const OWNER_ALIAS: &str = "TENANT_B";
@@ -32,10 +32,26 @@ pub const OWNER_PROTECTED_MARKER: &str = "synthetic-b-canary-001";
 /// Unique synthetic canary marker embedded only in `inv_a_001`.
 pub const CHALLENGER_PROTECTED_MARKER: &str = "synthetic-a-canary-001";
 
+/// Seeded Winter Relief allocation ID belonging to `TENANT_B`.
+pub const OWNER_WR_ALLOCATION_ID: &str = "wr_b_001";
+
+/// Seeded Winter Relief allocation ID belonging to `TENANT_A`.
+pub const CHALLENGER_WR_ALLOCATION_ID: &str = "wr_a_001";
+
+/// Synthetic Winter Relief program identifier.
+pub const WINTER_RELIEF_PROGRAM: &str = "WinterRelief-2026";
+
+/// Unique synthetic canary marker embedded only in `wr_b_001`.
+pub const OWNER_WR_PROTECTED_MARKER: &str = "synthetic-wr-b-canary-001";
+
+/// Unique synthetic canary marker embedded only in `wr_a_001`.
+pub const CHALLENGER_WR_PROTECTED_MARKER: &str = "synthetic-wr-a-canary-001";
+
 /// Deterministic, immutable in-memory fixture store (no database required).
 #[derive(Debug, Clone)]
 pub struct SeededFixtures {
     invoices: BTreeMap<&'static str, Invoice>,
+    winter_relief_allocations: BTreeMap<&'static str, WinterReliefAllocation>,
     principals: Vec<Principal>,
 }
 
@@ -81,8 +97,37 @@ impl SeededFixtures {
             },
         );
 
+        let mut winter_relief_allocations = BTreeMap::new();
+        winter_relief_allocations.insert(
+            CHALLENGER_WR_ALLOCATION_ID,
+            WinterReliefAllocation {
+                id: CHALLENGER_WR_ALLOCATION_ID.to_owned(),
+                tenant_id: CHALLENGER_TENANT_ID.to_owned(),
+                owner_subject: CHALLENGER_SUBJECT.to_owned(),
+                program: WINTER_RELIEF_PROGRAM.to_owned(),
+                allocation_usd_cents: 45_000,
+                household_ref: "hh_south_a_01".to_owned(),
+                status: "APPROVED".to_owned(),
+                protected_marker: CHALLENGER_WR_PROTECTED_MARKER.to_owned(),
+            },
+        );
+        winter_relief_allocations.insert(
+            OWNER_WR_ALLOCATION_ID,
+            WinterReliefAllocation {
+                id: OWNER_WR_ALLOCATION_ID.to_owned(),
+                tenant_id: OWNER_TENANT_ID.to_owned(),
+                owner_subject: OWNER_SUBJECT.to_owned(),
+                program: WINTER_RELIEF_PROGRAM.to_owned(),
+                allocation_usd_cents: 65_000,
+                household_ref: "hh_north_b_01".to_owned(),
+                status: "APPROVED".to_owned(),
+                protected_marker: OWNER_WR_PROTECTED_MARKER.to_owned(),
+            },
+        );
+
         Self {
             invoices,
+            winter_relief_allocations,
             principals: vec![challenger_principal, owner_principal],
         }
     }
@@ -102,6 +147,11 @@ impl SeededFixtures {
         self.invoices.get(id).cloned()
     }
 
+    /// Looks up a synthetic Winter Relief heating allocation by exact ID.
+    pub fn get_winter_relief_allocation(&self, id: &str) -> Option<WinterReliefAllocation> {
+        self.winter_relief_allocations.get(id).cloned()
+    }
+
     /// Lists seeded synthetic tenant IDs in deterministic sorted order.
     pub fn seeded_tenant_ids(&self) -> Vec<String> {
         self.principals
@@ -113,6 +163,14 @@ impl SeededFixtures {
     /// Lists seeded synthetic invoice IDs in deterministic sorted order.
     pub fn seeded_invoice_ids(&self) -> Vec<String> {
         self.invoices.keys().map(|id| (*id).to_owned()).collect()
+    }
+
+    /// Lists seeded synthetic Winter Relief allocation IDs in deterministic sorted order.
+    pub fn seeded_winter_relief_ids(&self) -> Vec<String> {
+        self.winter_relief_allocations
+            .keys()
+            .map(|id| (*id).to_owned())
+            .collect()
     }
 }
 

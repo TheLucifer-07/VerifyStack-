@@ -1,0 +1,17 @@
+# VerifyStack W05.EXT Deterministic Synthetic Dataset Configuration
+# Consumed by `seed_mock_data --config fixtures/synthetic/dataset_config.toml`
+
+[dataset]
+# Presets: small (1,000), dev (10,000), integration (100,000), scale (1,000,000), stress (5,000,000)
+size = "scale"
+# Fixed SplitMix64 seed (`0x5EED_57AC_0005_0001` = 6840219022645067777)
+seed = 6840219022645067777
+# Rows per bounded COPY ... FROM STDIN batch (clamped to 100..=25000)
+batch_size = 10000
+
+[outcome_mix]
+# Artificial test distribution aligned with vs_core::evaluate semantics (must sum to 100)
+pass_pct = 70
+fail_pct = 15
+inconclusive_pct = 10
+error_pct = 5

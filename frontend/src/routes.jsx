@@ -1,10 +1,11 @@
 import { lazy, Suspense } from "react";
-import { Routes, Route, useLocation } from "react-router-dom";
+import { Link, Routes, Route, useLocation } from "react-router-dom";
 import { useAsync } from "./lib/hooks/useAsync";
-import { dashboard } from "./lib/api";
+import { dashboard, mock } from "./lib/api";
 import { Skeleton } from "./components/ui/Skeleton";
 import { ErrorState } from "./components/ui/ErrorState";
 import { EmptyState } from "./components/ui/EmptyState";
+const LiveRuns = lazy(() => import("./pages/LiveRuns"));
 const Overview = lazy(() => import("./pages/Overview"));
 const RunDetail = lazy(() => import("./pages/RunDetail"));
 const Rules = lazy(() => import("./pages/Rules"));
@@ -29,6 +30,18 @@ function Resource({ Page, resource }) {
 }
 export function Router() {
   const { pathname } = useLocation();
+  if (!mock)
+    return (
+      <Suspense fallback={<Skeleton />}>
+        <Routes key={pathname}>
+          <Route path="/" element={<LiveRuns />} />
+          <Route path="/runs" element={<LiveRuns />} />
+          <Route path="/runs/:id" element={<LiveRuns />} />
+          <Route path="/sign-in" element={<LiveRuns />} />
+          <Route path="*" element={<EmptyState action={<Link to="/runs">View live runs</Link>}>This view has no live API integration yet.</EmptyState>} />
+        </Routes>
+      </Suspense>
+    );
   return (
     <Suspense fallback={<Skeleton />}>
       <Routes key={pathname}>

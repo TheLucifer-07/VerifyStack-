@@ -59,11 +59,19 @@ The **Run verification** button uses [React Bits Magnet](https://reactbits.dev/a
 | Direct links | Open a run or rule detail URL in a new tab and select **Back**. | The corresponding list opens. Other pages with the shared Back button return to the dashboard when there is no earlier in-app entry. |
 | Mobile navigation | Open the menu and press Escape. | The drawer slides in and closes without changing the current route. |
 
-## Integration boundary
+## Live run history
 
-`VITE_USE_MOCK` defaults to true. Setting it to `false` and restarting Vite exercises the disconnected error state even when `VITE_API_BASE_URL` is set. The [adapter](src/lib/api.js) makes no live requests. Keep secrets out of all Vite settings.
+The dashboard uses sample data by default. To use the PostgreSQL-backed public API in development, add these settings to the ignored `frontend/.env.local` and restart Vite.
 
-Release labels, runner names, sources and short run IDs are fixtures. The sample hash implementation supports only the restricted integer and ASCII-key fixtures. Live authentication, job submission, polling and authoritative evidence eligibility, freshness and release binding remain pending.
+```dotenv
+VITE_USE_MOCK=false
+VITE_API_BASE_URL=http://127.0.0.1:8080
+VITE_PROJECT_ID=your-authorized-project-uuid
+```
+
+Use the origin of a serving PostgreSQL-backed public router. The current `vs-api` binary validates configuration and exits. It does not start that router. Vite proxies only the project run list and individual run detail paths under `/verify-api`. Deployments must configure the same paths on their own same-origin proxy, forwarding to the public API. Keep credentials out of Vite settings and use HTTPS for remote connections.
+
+Open the live workspace and enter a short-lived Cognito access token for your project. The token stays in memory until you reload or disconnect. The API remains responsible for authorization. Live mode supports paginated history and individual run details, including returned observations and evidence. Run submission, interactive sign-in, rule inventory, release gates and runner inventory are still pending in live mode. The sample dashboard remains independent of the API.
 
 ## Checks
 

@@ -1,0 +1,725 @@
+:root {
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --quick: 160ms var(--ease);
+  --enter: 240ms var(--ease);
+}
+.chartTip[aria-hidden="true"] {
+  opacity: 0;
+}
+.metricValue {
+  position: relative;
+}
+.metricValue b {
+  font: inherit;
+  color: inherit;
+}
+.metricValue b:first-child {
+  opacity: 0;
+}
+.metricValue b:last-child {
+  position: absolute;
+  inset: 0;
+  white-space: nowrap;
+}
+aside nav a:has(.navMotion) {
+  isolation: isolate;
+  background: transparent;
+}
+.navMotion {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--accent-soft);
+  border-radius: inherit;
+  pointer-events: none;
+}
+@keyframes appear {
+  from {
+    opacity: 0.76;
+    translate: 0 7px;
+  }
+}
+@keyframes settle {
+  from {
+    opacity: 0.86;
+    translate: 0 4px;
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes light {
+  50% {
+    filter: brightness(1.035);
+  }
+}
+@keyframes sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes revealLine {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes fillChart {
+  from {
+    opacity: 0;
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0);
+  }
+}
+@keyframes showPoint {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+@keyframes endPoint {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  45% {
+    opacity: 0.9;
+  }
+}
+@keyframes fillRing {
+  from {
+    stroke-dasharray: 0 1;
+  }
+  to {
+    stroke-dasharray: var(--ratio) 1;
+  }
+}
+@keyframes stretch {
+  from {
+    scale: 0 1;
+  }
+}
+@keyframes connect {
+  from {
+    scale: 1 0;
+  }
+}
+@keyframes backdropOut {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  main > .heading,
+  main > .grid,
+  main > .dashboard,
+  .access form,
+  main > [role="status"] {
+    animation: appear var(--enter);
+  }
+  main > .grid:has(.gate, .FAIL, .ERROR) {
+    animation: settle var(--enter);
+  }
+  .welcome > div {
+    animation: rise 0.38s var(--ease);
+  }
+  .welcome .scene {
+    animation: light 4.5s ease-in-out 1;
+  }
+  .number,
+  .timeline > a,
+  .records button,
+  .fleet,
+  tbody tr,
+  .card[data-order],
+  .preview .recordTitle,
+  .digest,
+  .editor,
+  .blockers a {
+    animation: settle var(--enter) backwards;
+    animation-delay: calc(var(--row, 0) * 32ms);
+  }
+  :is(.numbers, .timeline, .records, .segments) > :nth-child(2) {
+    --row: 1;
+  }
+  :is(.numbers, .timeline, .records, .segments) > :nth-child(3) {
+    --row: 2;
+  }
+  :is(.numbers, .timeline, .records, .segments) > :nth-child(4) {
+    --row: 3;
+  }
+  .timeline > a i {
+    animation: fade var(--quick);
+  }
+  .timeline > a i:after {
+    transform-origin: top;
+    animation: connect 0.3s var(--ease) backwards;
+    animation-delay: calc(var(--row, 0) * 48ms);
+  }
+  .timeline time,
+  .pill:not(.FAIL, .ERROR),
+  .sortArrow,
+  .dial strong {
+    animation: settle var(--enter);
+  }
+  .gate,
+  .FAIL,
+  .ERROR,
+  .timeline > a:has([data-result="FAIL"]),
+  tbody tr:has(.FAIL, .ERROR) {
+    animation-delay: 0s;
+  }
+  .segments span {
+    transform-origin: left;
+    animation: stretch 0.55s var(--ease) backwards;
+    animation-delay: calc(var(--row, 0) * 55ms);
+  }
+  .plot .trace,
+  .spark .trace {
+    stroke-dasharray: 1;
+    animation: revealLine 0.78s ease-in-out backwards;
+  }
+  .areaFill {
+    animation: fillChart 0.8s ease-in-out backwards;
+  }
+  .spark .trace,
+  .spark .areaFill {
+    animation-duration: 0.58s;
+    animation-delay: calc(var(--row, 0) * 32ms);
+  }
+  .sparkEnd {
+    animation: endPoint 0.35s 0.55s ease-out;
+  }
+  .plotPoint circle {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: showPoint 0.22s var(--ease) calc(var(--point) * 134ms) backwards;
+    transition: r var(--quick);
+  }
+  .chartTip {
+    transition:
+      opacity var(--quick),
+      translate var(--quick);
+  }
+  .chartTip[aria-hidden="true"] {
+    translate: 0 3px;
+  }
+  .plotPoint:last-child .chartTip {
+    animation: rise 0.2s 0.71s var(--ease) backwards;
+  }
+  .dial .trace {
+    animation:
+      fillRing 0.84s var(--ease) backwards,
+      light 0.38s 0.82s ease-out;
+  }
+  .dial strong {
+    animation-duration: 0.45s;
+  }
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  .quick,
+  .pill,
+  .fleet,
+  tbody tr,
+  td,
+  .card,
+  .number,
+  header summary,
+  nav svg,
+  .sortArrow {
+    transition:
+      background-color var(--quick),
+      color var(--quick),
+      border-color var(--quick),
+      box-shadow var(--enter),
+      translate var(--quick),
+      scale var(--quick),
+      opacity var(--quick);
+  }
+  .quick:focus-within,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  button:enabled:active,
+  a:active {
+    scale: 0.985;
+  }
+  button:disabled {
+    transition:
+      opacity var(--quick),
+      color var(--quick);
+  }
+  .shine {
+    overflow: hidden;
+    position: relative;
+  }
+  .shine:after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      105deg,
+      transparent 30%,
+      color-mix(in srgb, var(--text-muted) 9%, transparent),
+      transparent 70%
+    );
+    animation: sweep 1.45s ease-in-out infinite;
+  }
+  .menu,
+  .toast {
+    animation: rise var(--quick);
+  }
+  dialog[open] {
+    animation: rise 0.2s var(--ease);
+  }
+  dialog[open]::backdrop {
+    animation: fade 0.18s ease-out;
+  }
+  dialog[data-leaving]::backdrop {
+    animation: backdropOut 0.12s ease-in forwards;
+  }
+  @supports (interpolate-size: allow-keywords) {
+    main details::details-content {
+      interpolate-size: allow-keywords;
+      height: 0;
+      overflow: clip;
+      opacity: 0;
+      transition:
+        height var(--enter),
+        opacity var(--quick),
+        content-visibility 0.24s allow-discrete;
+    }
+    main details[open]::details-content {
+      height: auto;
+      opacity: 1;
+    }
+  }
+  @supports (animation-timeline: view()) {
+    .dashboard + .grid > .grid,
+    .ruleShelf > div {
+      animation: settle linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 18%;
+    }
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  nav a:hover svg,
+  th button:hover .sortArrow {
+    translate: 0 -1px;
+  }
+  .card:hover,
+  .number:hover {
+    border-color: color-mix(in srgb, var(--accent) 14%, var(--border));
+    box-shadow: 0 9px 24px -12px #123d322b;
+  }
+  .fleet:hover {
+    translate: 0 -1px;
+  }
+  .records button:hover,
+  .clickable:hover {
+    background: var(--surface-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  dialog::backdrop {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+.metricValue b[aria-hidden]::before {
+  content: attr(data-display);
+}
+.loadingRows .shine {
+  mask-image: repeating-linear-gradient(#000 0 32px, transparent 32px 46px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fleet:nth-of-type(2) {
+    --row: 1;
+  }
+  .fleet:nth-of-type(3) {
+    --row: 2;
+  }
+}
+
+/* Keep movement local to the interaction, with no change to resting geometry. */
+@keyframes glassPass {
+  from {
+    transform: translateX(-140%) skewX(-19deg);
+  }
+  to {
+    transform: translateX(475%) skewX(-19deg);
+  }
+}
+@keyframes focusPoint {
+  from {
+    scale: 0.45;
+    opacity: 0.4;
+  }
+}
+@keyframes panelIn {
+  from {
+    opacity: 0.65;
+    translate: 12px 0;
+  }
+}
+@keyframes drawerIn {
+  from {
+    opacity: 0.4;
+    translate: -32px 0;
+  }
+}
+@keyframes selected {
+  from {
+    scale: 0.96;
+  }
+}
+@keyframes liftIn {
+  from {
+    opacity: 0.58;
+    translate: 0 10px;
+  }
+}
+@keyframes iconIn {
+  from {
+    scale: 0.8;
+    rotate: -9deg;
+  }
+}
+@keyframes ringFinish {
+  50% {
+    scale: 1.035;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .welcome:before,
+  .welcome:after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .welcome:before {
+    width: 26%;
+    background: linear-gradient(90deg, transparent, #fff4, transparent);
+    animation: glassPass 1.6s 0.12s var(--ease) both;
+  }
+  .welcome:after {
+    opacity: 0;
+    background: linear-gradient(
+        115deg,
+        transparent,
+        rgba(255, 255, 255, 0.23),
+        transparent
+      )
+      no-repeat;
+    background-size: 30% 100%;
+    background-position: var(--shine-x, 70%) center;
+    transition:
+      opacity 0.28s ease,
+      background-position 0.36s var(--ease);
+  }
+  .welcome > div > div {
+    animation: rise 0.42s 0.12s var(--ease) backwards;
+  }
+  .dashboard .number {
+    animation: liftIn 0.44s calc(55ms * var(--row, 0)) var(--ease) backwards;
+  }
+  .number span:before {
+    animation: iconIn 0.46s calc(60ms * var(--row, 0)) var(--ease) backwards;
+    transition:
+      rotate var(--enter),
+      scale var(--enter);
+  }
+  .chartGuide {
+    transition: transform 135ms var(--ease);
+  }
+  .chartGuide circle {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: focusPoint 0.28s var(--ease);
+  }
+  .plot:focus-visible {
+    outline-offset: 1px;
+    border-radius: 8px;
+  }
+  .plot:focus-visible .chartTip,
+  .plot:hover .chartTip {
+    animation: none;
+  }
+  .dial svg {
+    animation: ringFinish 0.44s 0.8s ease-out;
+  }
+  .ruleShelf > div a,
+  .probes > .card:not(.failed) {
+    animation: settle 0.34s calc(var(--step, 0) * 48ms) var(--ease) backwards;
+  }
+  :is(.ruleShelf > div, .probes) > :nth-child(2) {
+    --step: 1;
+  }
+  :is(.ruleShelf > div, .probes) > :nth-child(3) {
+    --step: 2;
+  }
+  :is(.ruleShelf > div, .probes) > :nth-child(4) {
+    --step: 3;
+  }
+  .probes > :nth-child(5) {
+    --step: 4;
+  }
+  .preview .editor,
+  .preview .recordTitle {
+    animation: panelIn 0.26s var(--ease);
+  }
+  .records button[aria-pressed="true"] .tile,
+  .chips button[aria-pressed="true"] {
+    animation: selected 0.23s var(--ease);
+  }
+  .records button svg,
+  .ruleShelf a svg,
+  .timeline i,
+  .primary svg,
+  header summary svg,
+  .avatar,
+  .promo:before {
+    transition:
+      translate var(--enter),
+      rotate var(--enter),
+      scale var(--enter);
+  }
+  header details[open] summary svg {
+    rotate: 180deg;
+  }
+  header details[open] .avatar {
+    scale: 1.06;
+  }
+  dialog[open]:has(aside) {
+    animation: drawerIn 0.25s var(--ease);
+  }
+  dialog[open] nav a {
+    animation: panelIn 0.26s var(--ease) backwards;
+  }
+  dialog[open] nav a:nth-child(n + 3) {
+    animation-delay: 45ms;
+  }
+  dialog[open] nav a:nth-child(n + 5) {
+    animation-delay: 90ms;
+  }
+  main > .heading h1 {
+    animation: panelIn 0.28s var(--ease);
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .welcome:hover:after {
+    opacity: 1;
+  }
+  .number:hover span:before,
+  .ruleShelf a:hover svg {
+    scale: 1.09;
+    rotate: -5deg;
+  }
+  .records button:hover svg:last-child,
+  .primary:hover svg {
+    translate: 2px 0;
+  }
+  .timeline a:hover i {
+    scale: 1.14;
+  }
+  .promo:hover:before {
+    translate: 0 -4px;
+  }
+  .probes > .card:hover {
+    translate: 0 -2px;
+  }
+}
+
+.chips button {
+  position: relative;
+  isolation: isolate;
+}
+.chips button[aria-pressed="true"] {
+  background: transparent;
+  animation: none;
+}
+@keyframes confirmCopy {
+  from {
+    stroke-dashoffset: 24;
+    scale: 0.78;
+  }
+  to {
+    stroke-dashoffset: 0;
+    scale: 1;
+  }
+}
+@keyframes reviewTrend {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes focusCard {
+  from {
+    box-shadow: var(--shadow);
+  }
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent);
+  }
+  to {
+    box-shadow: var(--shadow);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .copyDone {
+    stroke-dasharray: 24;
+    animation: confirmCopy 0.32s var(--ease);
+  }
+  .heading + .grid .editor:focus-within {
+    animation: focusCard 0.52s ease-out;
+  }
+  .clickable td:first-child a,
+  .timeline > a span,
+  .ruleShelf a span {
+    transition:
+      translate var(--enter),
+      color var(--quick);
+  }
+  .plot:focus-visible .chartGuide circle {
+    animation: focusPoint 0.28s var(--ease);
+  }
+  .welcome .primary {
+    position: relative;
+    overflow: hidden;
+  }
+  .welcome .primary:after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 30%;
+    background: linear-gradient(90deg, transparent, #ffffff40, transparent);
+    transform: translateX(-140%) skewX(-19deg);
+    pointer-events: none;
+  }
+  .welcome .primary:is(:hover, :focus-visible):after {
+    animation: glassPass 0.75s ease-out;
+  }
+  .dial {
+    transition: scale 0.35s var(--ease);
+  }
+  .posture:is(:hover, :focus-within) .dial {
+    scale: 1.045;
+  }
+  .number:hover .spark .trace {
+    animation: reviewTrend 0.52s var(--ease);
+  }
+  .timeline > a:is(:hover, :focus-visible) span,
+  .clickable:is(:hover, :focus-within) td:first-child a,
+  .ruleShelf a:is(:hover, :focus-visible) span {
+    translate: 3px 0;
+  }
+}
+
+/* React Bits Magnet and Spotlight Card, tuned for the existing emerald theme. */
+.runMagnet,
+.runTarget {
+  vertical-align: middle;
+  line-height: 0;
+}
+.runTarget button {
+  line-height: 1.6;
+}
+.runTarget:focus-within:has(:focus-visible) {
+  transform: none !important;
+}
+@media (prefers-reduced-motion: reduce), (hover: none) {
+  .runTarget {
+    transform: none !important;
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .spotlight {
+    position: relative;
+    isolation: isolate;
+  }
+  .spotlight::before,
+  .spotlight::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.32s ease-out;
+    --origin: var(--spot-x, 50%) var(--spot-y, 50%);
+  }
+  .spotlight::before {
+    z-index: -1;
+    background: radial-gradient(
+      150px circle at var(--origin),
+      color-mix(in srgb, var(--ink, var(--accent)) 13%, transparent),
+      transparent
+    );
+  }
+  .spotlight::after {
+    inset: -1px;
+    padding: 1px;
+    background: radial-gradient(
+      110px circle at var(--origin),
+      var(--ink, var(--accent)),
+      transparent
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+  .spotlight:is(:hover, :focus-visible)::before,
+  .spotlight:is(:hover, :focus-visible)::after {
+    opacity: 1;
+  }
+  .runTarget button:hover {
+    box-shadow: 0 6px 18px -5px #087a5570;
+  }
+  .runTarget button:active {
+    scale: 0.97;
+  }
+  .welcome .runTarget button svg {
+    transition:
+      translate var(--quick),
+      scale var(--quick);
+  }
+  .welcome .runTarget button:hover svg {
+    translate: 2px 0;
+    scale: 1.1;
+  }
+}

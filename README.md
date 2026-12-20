@@ -10,6 +10,8 @@ The React dashboard runs locally with synthetic data. You can inspect a failed v
 
 ![VerifyStack sample dashboard showing verification history, a blocked release and four rules](docs/images/dashboard.png)
 
+[Dark mode](docs/images/dashboard-dark.png) · [Mobile layout](docs/images/dashboard-mobile.png) · [Interface and motion](frontend/README.md#interface-and-motion)
+
 With Node.js 22.12+ and npm, run these commands from the repository root.
 
 ```sh

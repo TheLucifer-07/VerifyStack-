@@ -10,6 +10,7 @@ import "./styles/soft.css";
 import "./styles/emerald.css";
 import "./styles/reference.css";
 import "./styles/motion.css";
+import "./styles/glass.css";
 import css from "./styles/App.module.css";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, useLocation } from "react-router-dom";

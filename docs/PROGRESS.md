@@ -34,6 +34,10 @@ Commit `f489044` implements the sample interface for `W07.2` (`FR-07`, `NFR-12`)
 
 Follow-up commit `90c6264` adds keyboard chart navigation, pointer tracking, animated table sorting, sliding verdict filters, evidence preview transitions and clipboard feedback. The [interaction guide](../frontend/README.md#explore-the-interactions) lists controls and expected behavior. Targeted browser checks covered chart navigation, evidence selection, mobile drawer dismissal, row movement and verdict filtering. Clipboard checks simulated both successful and rejected writes.
 
+The shared page header now includes a 44 × 44 pixel Back button. Browser checks confirmed keyboard navigation back to a filtered run list and direct-link fallbacks for runs, rules and evidence at a mobile width of 360 pixels. The dashboard keeps its existing header.
+
+Commit `32d8f3b` updates the light and dark themes, responsive analytics grid and shared controls. It adds React Bits Magnet to **Run verification** and pointer highlights to metric and rule cards. The [frontend guide](../frontend/README.md#interface-and-motion) includes screenshots, interaction checks and attribution. The sample data and release decisions are unchanged.
+
 Live integration and the onboarding measurement (`NFR-08`) remain pending. These checks do not establish acceptance for `T32`, `T33` or `T47`.
 
 ## 2. Validation Check Ledger (Observed)

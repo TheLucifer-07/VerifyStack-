@@ -1,3 +1,5 @@
+import Magnet from "../components/ui/Magnet";
+import { useMotionDisabled } from "../components/ui/Motion";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { DataTable } from "../components/ui/DataTable";
@@ -12,13 +14,24 @@ import { useState } from "react";
 import { Play } from "lucide-react";
 import { duration, ago, verdicts } from "../lib/format";
 export function Start() {
+  const reduced = useMotionDisabled();
   const [open, set] = useState(false);
   return (
     <>
-      <Button onClick={() => set(true)}>
-        <Play size={16} />
-        Run verification
-      </Button>
+      <Magnet
+        disabled={reduced || open}
+        padding={16}
+        maxOffset={3}
+        magnetStrength={16}
+        spring={{ stiffness: 260, damping: 24 }}
+        wrapperClassName="runMagnet"
+        innerClassName="runTarget"
+      >
+        <Button onClick={() => set(true)}>
+          <Play size={16} />
+          Run verification
+        </Button>
+      </Magnet>
       {open && (
         <Modal title="Run verification" close={() => set(false)}>
           <p>

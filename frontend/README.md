@@ -41,14 +41,22 @@ The responsive layout uses a collapsible sidebar on desktop and a navigation dra
 
 [Shared motion styles](src/styles/motion.css) control entrances, table rows, focus feedback and loading placeholders. [Motion helpers](src/components/ui/Motion.jsx) use Framer Motion for counters and the sliding sidebar and filter highlights. Enable reduced motion in the operating system to skip nonessential movement and see final values immediately.
 
+The [glass theme](src/styles/glass.css) pairs frosted navigation and controls with nearly opaque tables for readability. The dashboard gives the chart more space on wide screens and stacks the analytics panels on phones. Compare the [desktop](../docs/images/dashboard.png), [dark](../docs/images/dashboard-dark.png) and [mobile](../docs/images/dashboard-mobile.png) views.
+
+The **Run verification** button uses [React Bits Magnet](https://reactbits.dev/animations/magnet). Its [local implementation](src/components/ui/Magnet.jsx) includes the upstream notice. Vite also copies the [license](public/react-bits-license.txt) to the build output. Metric and rule cards use a local adaptation of the [Spotlight Card](https://reactbits.dev/components/spotlight-card) interaction.
+
 ### Explore the interactions
 
 | Where | What to try | What to expect |
 | --- | --- | --- |
 | Verification Overview | Tab to the chart, then use Left or Right. Home and End jump to the first and last buckets. | The guide and tooltip follow the selected UTC bucket. Moving the pointer over a point also shows its count. |
 | Dashboard | Move the mouse across the hero and hover over a metric or the posture ring. | The light follows the pointer, the sparkline redraws and the ring enlarges slightly. The displayed results stay the same. |
+| Metric and rule cards | Move the pointer across a card. | A highlight follows the pointer along the surface and edge. |
+| Run verification | Approach the button with the mouse, then open the dialog. | The button moves a few pixels and settles when the dialog opens. Keyboard focus, touch and reduced motion keep the button stationary. |
 | Verifications | Select a column heading twice, then choose a verdict filter. | Rows move to their new sort positions. The highlight follows the active filter. |
 | Evidence and Rules | Switch evidence records or expand raw observations on a run. Try **Copy hash** or **Copy JSON**. | The preview transitions to the selected record. A checkmark appears only after a successful copy. If the browser blocks clipboard access, the message reads **Copy unavailable**. |
+| Back navigation | Filter **Verifications** by **FAIL**, open a run, then select the arrow beside the title or focus it and press Enter. | The filtered list reopens with **FAIL** still selected. |
+| Direct links | Open a run or rule detail URL in a new tab and select **Back**. | The corresponding list opens. Other pages with the shared Back button return to the dashboard when there is no earlier in-app entry. |
 | Mobile navigation | Open the menu and press Escape. | The drawer slides in and closes without changing the current route. |
 
 ## Integration boundary

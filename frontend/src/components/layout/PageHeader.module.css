@@ -1,0 +1,32 @@
+.title {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.title .back {
+  flex: 0 0 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: var(--shadow);
+}
+
+.title .back:is(:hover, :focus-visible) {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .back svg {
+    transition: translate var(--quick);
+  }
+
+  .back:is(:hover, :focus-visible) svg {
+    translate: -2px 0;
+  }
+}

@@ -648,3 +648,78 @@ aside nav a:has(.navMotion) {
     translate: 3px 0;
   }
 }
+
+/* React Bits Magnet and Spotlight Card, tuned for the existing emerald theme. */
+.runMagnet,
+.runTarget {
+  vertical-align: middle;
+  line-height: 0;
+}
+.runTarget button {
+  line-height: 1.6;
+}
+.runTarget:focus-within:has(:focus-visible) {
+  transform: none !important;
+}
+@media (prefers-reduced-motion: reduce), (hover: none) {
+  .runTarget {
+    transform: none !important;
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .spotlight {
+    position: relative;
+    isolation: isolate;
+  }
+  .spotlight::before,
+  .spotlight::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.32s ease-out;
+    --origin: var(--spot-x, 50%) var(--spot-y, 50%);
+  }
+  .spotlight::before {
+    z-index: -1;
+    background: radial-gradient(
+      150px circle at var(--origin),
+      color-mix(in srgb, var(--ink, var(--accent)) 13%, transparent),
+      transparent
+    );
+  }
+  .spotlight::after {
+    inset: -1px;
+    padding: 1px;
+    background: radial-gradient(
+      110px circle at var(--origin),
+      var(--ink, var(--accent)),
+      transparent
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+  .spotlight:is(:hover, :focus-visible)::before,
+  .spotlight:is(:hover, :focus-visible)::after {
+    opacity: 1;
+  }
+  .runTarget button:hover {
+    box-shadow: 0 6px 18px -5px #087a5570;
+  }
+  .runTarget button:active {
+    scale: 0.97;
+  }
+  .welcome .runTarget button svg {
+    transition:
+      translate var(--quick),
+      scale var(--quick);
+  }
+  .welcome .runTarget button:hover svg {
+    translate: 2px 0;
+    scale: 1.1;
+  }
+}

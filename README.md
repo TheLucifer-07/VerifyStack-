@@ -10,6 +10,8 @@ The React dashboard runs locally with synthetic data. You can inspect a failed v
 
 ![VerifyStack sample dashboard showing verification history, a blocked release and four rules](docs/images/dashboard.png)
 
+[Dark mode](docs/images/dashboard-dark.png) · [Mobile layout](docs/images/dashboard-mobile.png) · [Interface and motion](frontend/README.md#interface-and-motion)
+
 With Node.js 22.12+ and npm, run these commands from the repository root.
 
 ```sh
@@ -18,7 +20,7 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite, usually [localhost:5173](http://localhost:5173/). See the [dashboard guide](frontend/README.md) for a walkthrough, metric definitions and browser checks. The [interaction guide](frontend/README.md#explore-the-interactions) covers chart keyboard shortcuts, filtering and reduced motion.
+Open the URL printed by Vite, usually [localhost:5173](http://localhost:5173/). See the [dashboard guide](frontend/README.md) for a walkthrough, metric definitions and browser checks. The [interaction guide](frontend/README.md#explore-the-interactions) covers Back navigation, chart keyboard shortcuts, filtering and reduced motion.
 
 ## Quick Local CLI Usage (`W02.4`)
 

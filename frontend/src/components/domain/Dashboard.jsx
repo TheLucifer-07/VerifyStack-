@@ -17,6 +17,19 @@ import { mock } from "../../lib/api";
 import { MetricValue } from "../ui/Motion";
 import { SecurityScene } from "./SecurityScene";
 
+// Local, per-card adaptation of React Bits Spotlight Card.
+function followSpotlight(event) {
+  if (
+    event.pointerType !== "mouse" ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    return;
+  const card = event.currentTarget;
+  const rect = card.getBoundingClientRect();
+  card.style.setProperty("--spot-x", event.clientX - rect.left + "px");
+  card.style.setProperty("--spot-y", event.clientY - rect.top + "px");
+}
+
 function moveLight(event) {
   if (
     event.pointerType !== "mouse" ||
@@ -285,7 +298,11 @@ function Metrics({ history, rules }) {
           seconds.length + " timed runs",
         ],
       ].map(([Icon, label, value, series, note]) => (
-        <section className="emeraldPanel number" key={label}>
+        <section
+          onPointerMove={followSpotlight}
+          className="emeraldPanel number spotlight"
+          key={label}
+        >
           <span>
             <Icon />
             {label}
@@ -405,7 +422,12 @@ export function Dashboard({ rules, runs, release, result, action }) {
               const latest = runs.find((r) => r.rule_key === rule_key);
               const Icon = [Layers, ShieldCheck, Clock3, Box][i];
               return (
-                <Link to={"/rules/" + rule_key} key={rule_key}>
+                <Link
+                  onPointerMove={followSpotlight}
+                  className="spotlight"
+                  to={"/rules/" + rule_key}
+                  key={rule_key}
+                >
                   <Icon />
                   <span>
                     <b>

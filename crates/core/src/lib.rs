@@ -5,6 +5,7 @@
 //!
 //! Boundary invariant: this crate has zero HTTP, database, cloud SDK, or UI dependencies.
 
+pub mod cedar;
 pub mod context;
 pub mod domain;
 pub mod error;
@@ -16,6 +17,7 @@ pub mod reason;
 pub mod rule;
 pub mod validation;
 
+pub use cedar::*;
 pub use context::{ActorIdentityObservation, ContextObservation, ContextSnapshot};
 pub use domain::{
     ActorAlias, ContextContract, DenialContract, DenialStatus, JsonPointer, PositiveControl,

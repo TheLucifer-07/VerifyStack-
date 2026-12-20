@@ -10,9 +10,11 @@ workspace = true
 # Architectural boundary (SDE Section 4):
 # vs-core MUST NOT depend on Axum, SQLx, AWS SDK, Reqwest, or frontend crates.
 [dependencies]
+cedar-policy = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

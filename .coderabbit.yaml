@@ -1,0 +1,83 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# VerifyStack CodeRabbit v2 Configuration
+# Enforces SDE v2.0 security invariants across Rust, SQL migrations, React JSX, and CI/CD workflows.
+
+language: "en-US"
+early_access: false
+
+reviews:
+  profile: "assertive"
+  request_changes_workflow: true
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+
+  path_filters:
+    - "!target/**"
+    - "!frontend/dist/**"
+    - "!frontend/node_modules/**"
+    - "!**/.secrets/**"
+    - "!Cargo.lock"
+    - "!frontend/package-lock.json"
+
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+      - "W-.*"
+
+  path_instructions:
+    - path: "crates/**"
+      instructions: |
+        Enforce VerifyStack core crate security and determinism invariants (docs/VerifyStack_SDE_v2.0.md):
+        - `crates/core` (`vs-core`) MUST remain free of Axum, SQLx, Reqwest, AWS SDK, and UI dependencies.
+        - Fail-closed verdict semantics: invalid, incomplete, expired, truncated, oversized, or unauthenticated probe contexts MUST NEVER produce `PASS`.
+        - Verify `#![forbid(unsafe_code)]` / workspace `unsafe_code = "forbid"` and zero `.unwrap()` calls in non-test production paths (`unwrap_used = "deny"`).
+        - In `crates/transport`, verify SSRF / egress safety (`DestinationPolicy`, `PolicyValidatingResolver`, redirect rejection, bounded body/header inspection `65,536` B / `16,384` B, and no raw response body/header/token persistence).
+        - In `crates/evidence`, verify RFC 8785 JCS canonicalization, SHA-256 digest binding, freshness/provenance checks, and redaction canary enforcement.
+        - In Cedar policy evaluation (`crates/core/src/cedar.rs`), verify cross-project references, checksum mismatches, parse errors, and schema diagnostics fail closed.
+
+    - path: "apps/**"
+      instructions: |
+        Enforce VerifyStack control-plane, runner, and CLI boundary invariants:
+        - Control vs. execution separation: `apps/runner` (`vs-runner`) MUST NEVER import `sqlx` or receive `DATABASE_URL` / direct PostgreSQL credentials.
+        - Four-domain identity separation: strictly isolate Human (Cognito `token_use=access`), CI (`vs_ci_*`), and Runner (`vs_run_*`) principals; `synthetic-local-*` target actor tokens MUST always return `401` on control API routes.
+        - Hosted startup (`APP_ENV=demo|pilot`) MUST fail closed (`exit 13`) if `ALLOW_LOCAL_AUTH_BYPASS=true`, valid HTTPS Cognito config is missing, or `DATABASE_URL` lacks `verify-full` TLS / valid DB profile.
+        - Never persist or log raw actor credentials, bearer tokens, cookies, or target HTTP bodies/headers.
+        - Verify `verifystack` CLI (`apps/cli`) exit codes: `0` PASS, `10` FAIL, `11` INCONCLUSIVE, `12` ERROR, `13` configuration/invocation error.
+
+    - path: "database/migrations/**"
+      instructions: |
+        Enforce PostgreSQL portability, RLS isolation, and append-only evidence immutability:
+        - Verify `FORCE ROW LEVEL SECURITY` on all tenant/project-scoped tables and ensure policies rely on transaction-local `set_config(..., true)` (never session-level variables that leak across pooled connections).
+        - Verify strict database role separation (`vs_migrator`, `vs_schema_owner`, `vs_api_runtime`, `vs_scheduler`, `vs_retention`, `vs_readonly`) and least-privilege `GRANT` statements.
+        - Verify append-only immutability triggers on observations, verification results, evidence manifests, and audit events.
+        - Ensure migrations remain forward-only, deterministic, and compatible with PostgreSQL 17/18.
+
+    - path: "frontend/src/**"
+      instructions: |
+        Enforce React JSX dashboard security, error handling, and craft standards:
+        - `VITE_*` environment variables are bundled into browser code; flag ANY secret, Cognito client secret, CI token (`vs_ci_*`), runner token (`vs_run_*`), or actor credential in frontend source.
+        - Prevent XSS: reject `dangerouslySetInnerHTML`, `eval`, `new Function`, or unsanitized HTML injection.
+        - Verify API client calls handle loading, empty, error, and `401`/`403` authorization states gracefully without silent `catch` blocks.
+        - Enforce ESLint zero-warnings compliance (`npm run lint`) and WCAG AA semantic HTML / keyboard focus accessibility.
+
+    - path: ".github/workflows/**"
+      instructions: |
+        Enforce GitHub Actions supply-chain and CI/CD hardening (SDE Section 13):
+        - Every third-party action (`uses:`) MUST be pinned to a full 40-character commit SHA with a `# vX.Y.Z` version comment; reject mutable tags (`@v4`, `@main`).
+        - Workflow and job `permissions:` MUST follow least privilege (never `write-all` or broad default tokens).
+        - Never run deployment secrets, OIDC AWS credentials, or promotion gates on `pull_request_target` or untrusted fork PRs.
+        - Prohibit `set -x` shell tracing near credentials/tokens and reject untrusted `${{ github.event.* }}` interpolation directly inside `run:` scripts (use `env:` bindings).
+        - Verify `verify.yml` exits nonzero on `FAIL`, `INCONCLUSIVE`, or `ERROR` and `promote.yml` verifies release guarantees and immutable `sha256:` image digests rather than bare Git commit SHAs.
+
+    - path: "rules/**"
+      instructions: |
+        Validate VerifyStack rule contracts:
+        - Require `schema_version: 2`, `kind: tenant_isolation_get`, valid `context_contract`, and non-empty `protected_markers`.
+        - Flag any real production URLs, non-synthetic target domains, or real credentials committed into rule files.
+
+chat:
+  auto_reply: true

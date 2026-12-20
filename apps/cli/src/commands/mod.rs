@@ -1,3 +1,4 @@
+pub mod hosted;
 pub mod validate;
 pub mod verify;
 

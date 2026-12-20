@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
         !(url.protocol === "https:" || (loopback && url.protocol === "http:")))
       throw Error("VITE_API_BASE_URL must be an HTTPS origin or an HTTP loopback origin.");
     proxy = {
-      "^/verify-api/v1/(projects/[0-9a-fA-F-]+/runs|runs/[0-9a-fA-F-]+)(\\?|$)": {
+      "^/verify-api/(v1(?:/.*)?|healthz|readyz)(\\?|$)": {
         target: url.origin,
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/verify-api/, ""),

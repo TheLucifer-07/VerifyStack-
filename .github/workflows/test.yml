@@ -1,0 +1,132 @@
+name: CI Test & Lint
+
+on:
+  pull_request:
+    branches:
+      - main
+      - "W-*"
+  push:
+    branches:
+      - main
+      - "W-*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust-ci:
+    name: Rust Format, Clippy & Workspace Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (reads rust-toolchain.toml)
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+
+      - name: Restore Cargo cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy with warnings denied
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Install PostgreSQL server tools for ephemeral RLS tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql
+          PG_BIN_DIR=$(dirname "$(find /usr/lib/postgresql -name initdb -type f | sort -V | tail -n 1)")
+          echo "VERIFYSTACK_PG_BIN=${PG_BIN_DIR}" >> "$GITHUB_ENV"
+          echo "Configured VERIFYSTACK_PG_BIN=${PG_BIN_DIR}"
+
+      - name: Run core, transport, evidence, runner, CLI, and fixture tests
+        run: cargo test -p vs-core -p vs-evidence -p vs-transport -p vs-runner -p vs-cli -p demo-api --locked
+
+      - name: Run vs-api integration, concurrency, and RLS tests sequentially
+        run: cargo test -p vs-api --locked -- --test-threads=1
+
+      - name: Validate committed rule contracts
+        run: |
+          cargo run --locked -p vs-cli --bin verifystack -- validate --rule rules/TI-001.json
+          if [ -f rules/WR-001.json ]; then
+            cargo run --locked -p vs-cli --bin verifystack -- validate --rule rules/WR-001.json
+          fi
+
+  frontend-ci:
+    name: Frontend Lint & Production Build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies (locked)
+        run: npm ci
+
+      - name: Lint frontend JSX (zero warnings)
+        run: npm run lint
+
+      - name: Build production frontend bundle
+        run: npm run build
+
+  security-hygiene:
+    name: Static Hygiene & Workflow Pinning Check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Verify GitHub Actions SHA pinning
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          bad = []
+          pat = re.compile(r'^\s*-?\s*uses:\s*([^\s#]+)')
+          sha_pat = re.compile(r'^[^/]+/[^@]+@[0-9a-f]{40}$')
+          for wf in sorted(pathlib.Path('.github/workflows').glob('*.yml')):
+              for idx, line in enumerate(wf.read_text(encoding='utf-8').splitlines(), 1):
+                  m = pat.match(line)
+                  if not m:
+                      continue
+                  ref = m.group(1)
+                  if ref.startswith('./'):
+                      continue
+                  if not sha_pat.match(ref):
+                      bad.append(f"{wf}:{idx}: unpinned action '{ref}'")
+          if bad:
+              print("\n".join(bad), file=sys.stderr)
+              sys.exit(1)
+          print("All third-party GitHub Actions are pinned to 40-char commit SHAs.")
+          PY
+
+      - name: Run secret-pattern and unsafe-Rust scan
+        shell: pwsh
+        run: ./scripts/security-scan.ps1 -SkipCargoAudit -SkipNpmAudit

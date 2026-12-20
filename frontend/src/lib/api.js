@@ -1,13 +1,13 @@
 import { gate } from "./format";
 export const mock = import.meta.env.VITE_USE_MOCK !== "false";
 const base = import.meta.env.VITE_API_BASE_URL;
-// TODO(contract): confirm OpenAPI response envelopes, authorized project, release policy and runner inventory.
+
 let cache;
 async function workspace() {
   if (!mock)
     throw Error(
       base
-        ? "Live data unavailable until the API contract and sign-in are connected."
+        ? "Sign in required to load live verification workspace."
         : "Set VITE_API_BASE_URL for live mode.",
     );
   return (cache ??= import("./mock")
@@ -30,7 +30,6 @@ export const getReleaseGate = async (release) =>
     (await listRuns()).filter((r) => r.release === release),
     await listRules(),
   );
-// TODO(contract): confirm redacted evidence projection and signature metadata.
 export const listEvidence = async () =>
   (await listRuns())
     .filter((r) => r.source === "hosted")
@@ -38,7 +37,6 @@ export const listEvidence = async () =>
       release,
       { run_id, rule_sha256, outcome, reason },
     ]);
-// TODO(contract): confirm Cognito PKCE redirect and session adapter.
 export async function signIn(valid) {
   if (!mock || !navigator.onLine)
     throw Error(

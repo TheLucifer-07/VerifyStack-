@@ -18,6 +18,7 @@ pub mod rbac;
 pub mod runner_auth;
 pub mod sweeper;
 pub mod synthetic;
+pub mod w06_w09_control;
 
 pub use axum_app::{
     build_internal_router, build_public_router, ApiAppState, HumanOnly, HumanOrCi, RunnerOnly,
@@ -45,8 +46,9 @@ pub use pg_auth::{
     PgTxContext, PgTxScope,
 };
 pub use pg_router::{
-    build_pg_internal_router, build_pg_public_router, CursorQuery, ListRunsQuery, PgApiState,
-    PgHumanOnly, PgHumanOrCi, PgRunnerOnly,
+    build_pg_internal_router, build_pg_public_router, CreateRunHttpRequest, CursorQuery,
+    ListRunsQuery, LocalSessionIssuer, LocalSessionToken, PgApiState, PgHumanOnly, PgHumanOrCi,
+    PgRunnerOnly,
 };
 pub use principal::{
     ApprovalContext, AttemptScope, AuthenticatedPrincipal, CiOperationScope, CiPrincipal,

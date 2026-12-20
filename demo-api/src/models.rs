@@ -21,6 +21,20 @@ pub struct Invoice {
     pub protected_marker: String,
 }
 
+/// Synthetic Winter Relief heating allocation stored in memory for
+/// tenant-isolation verification (`GET /api/winter-relief/allocations/{id}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WinterReliefAllocation {
+    pub id: String,
+    pub tenant_id: String,
+    pub owner_subject: String,
+    pub program: String,
+    pub allocation_usd_cents: u64,
+    pub household_ref: String,
+    pub status: String,
+    pub protected_marker: String,
+}
+
 /// Response payload for `GET /healthz`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HealthResponse {
@@ -50,6 +64,7 @@ pub struct EnvironmentContextResponse {
     pub deployment_revision: String,
     pub seeded_tenants: Vec<String>,
     pub seeded_invoice_ids: Vec<String>,
+    pub seeded_winter_relief_ids: Vec<String>,
 }
 
 /// Structured error envelope returned for failed requests (never includes secrets).

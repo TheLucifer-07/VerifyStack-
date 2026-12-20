@@ -61,7 +61,7 @@ The **Run verification** button uses [React Bits Magnet](https://reactbits.dev/a
 
 ## Live run history
 
-The dashboard uses sample data by default. To use the PostgreSQL-backed public API in development, add these settings to the ignored `frontend/.env.local` and restart Vite.
+The dashboard uses sample data by default. To use the PostgreSQL-backed public API in development, copy [`.env.example`](.env.example) to the ignored `frontend/.env.local`, set the values below, and restart Vite.
 
 ```dotenv
 VITE_USE_MOCK=false

@@ -39,7 +39,17 @@ The ring excludes missing outcomes. The [sample release gate](src/lib/format.js)
 
 The responsive layout uses a collapsible sidebar on desktop and a navigation drawer on small screens. Text and icons accompany status colors. The [dashboard](src/components/domain/Dashboard.jsx) draws chart paths, reveals points and fills the progress ring using the displayed records. Changing the interval redraws the chart with the new buckets.
 
-[Shared motion styles](src/styles/motion.css) control entrances, table rows, focus feedback and loading placeholders. [Motion helpers](src/components/ui/Motion.jsx) use Framer Motion for counters and the sidebar highlight. Enable reduced motion in the operating system to skip nonessential movement and see final values immediately.
+[Shared motion styles](src/styles/motion.css) control entrances, table rows, focus feedback and loading placeholders. [Motion helpers](src/components/ui/Motion.jsx) use Framer Motion for counters and the sliding sidebar and filter highlights. Enable reduced motion in the operating system to skip nonessential movement and see final values immediately.
+
+### Explore the interactions
+
+| Where | What to try | What to expect |
+| --- | --- | --- |
+| Verification Overview | Tab to the chart, then use Left or Right. Home and End jump to the first and last buckets. | The guide and tooltip follow the selected UTC bucket. Moving the pointer over a point also shows its count. |
+| Dashboard | Move the mouse across the hero and hover over a metric or the posture ring. | The light follows the pointer, the sparkline redraws and the ring enlarges slightly. The displayed results stay the same. |
+| Verifications | Select a column heading twice, then choose a verdict filter. | Rows move to their new sort positions. The highlight follows the active filter. |
+| Evidence and Rules | Switch evidence records or expand raw observations on a run. Try **Copy hash** or **Copy JSON**. | The preview transitions to the selected record. A checkmark appears only after a successful copy. If the browser blocks clipboard access, the message reads **Copy unavailable**. |
+| Mobile navigation | Open the menu and press Escape. | The drawer slides in and closes without changing the current route. |
 
 ## Integration boundary
 
@@ -57,7 +67,7 @@ npm run build
 DASHBOARD_ORIGIN=http://localhost:5173 node dashboard.mjs
 ```
 
-The [browser suite](dashboard.mjs) exercises ten routes at 1440, 768 and 360 pixels, checks horizontal overflow, runs automated accessibility checks in both themes at desktop and phone widths, and tests keyboard navigation, probe details and verdict filters. It runs with reduced motion. To check normal motion manually, reload the dashboard, change the chart interval, collapse the sidebar and dismiss the verification dialog with Escape.
+The [browser suite](dashboard.mjs) exercises ten routes at 1440, 768 and 360 pixels, checks horizontal overflow, runs automated accessibility checks in both themes at desktop and phone widths, and tests keyboard navigation, probe details and verdict filters. It runs with reduced motion. For a manual comparison, try the interactions above with normal motion and again with reduced motion enabled. Confirm that chart selection, sorting, filtering and clipboard feedback still work in both modes.
 
 ## Component examples
 

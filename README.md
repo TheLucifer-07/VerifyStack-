@@ -18,7 +18,7 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite, usually [localhost:5173](http://localhost:5173/). See the [dashboard guide](frontend/README.md) for a walkthrough, metric definitions and browser checks.
+Open the URL printed by Vite, usually [localhost:5173](http://localhost:5173/). See the [dashboard guide](frontend/README.md) for a walkthrough, metric definitions and browser checks. The [interaction guide](frontend/README.md#explore-the-interactions) covers chart keyboard shortcuts, filtering and reduced motion.
 
 ## Quick Local CLI Usage (`W02.4`)
 

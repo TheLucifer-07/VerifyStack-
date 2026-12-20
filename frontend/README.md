@@ -49,6 +49,8 @@ The responsive layout uses a collapsible sidebar on desktop and a navigation dra
 | Dashboard | Move the mouse across the hero and hover over a metric or the posture ring. | The light follows the pointer, the sparkline redraws and the ring enlarges slightly. The displayed results stay the same. |
 | Verifications | Select a column heading twice, then choose a verdict filter. | Rows move to their new sort positions. The highlight follows the active filter. |
 | Evidence and Rules | Switch evidence records or expand raw observations on a run. Try **Copy hash** or **Copy JSON**. | The preview transitions to the selected record. A checkmark appears only after a successful copy. If the browser blocks clipboard access, the message reads **Copy unavailable**. |
+| Back navigation | Filter **Verifications** by **FAIL**, open a run, then select the arrow beside the title or focus it and press Enter. | The filtered list reopens with **FAIL** still selected. |
+| Direct links | Open a run or rule detail URL in a new tab and select **Back**. | The corresponding list opens. Other pages with the shared Back button return to the dashboard when there is no earlier in-app entry. |
 | Mobile navigation | Open the menu and press Escape. | The drawer slides in and closes without changing the current route. |
 
 ## Integration boundary

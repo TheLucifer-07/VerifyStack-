@@ -48,6 +48,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends postgresql
+          sudo systemctl stop postgresql || true
           PG_BIN_DIR=$(dirname "$(find /usr/lib/postgresql -name initdb -type f | sort -V | tail -n 1)")
           echo "VERIFYSTACK_PG_BIN=${PG_BIN_DIR}" >> "$GITHUB_ENV"
           echo "Configured VERIFYSTACK_PG_BIN=${PG_BIN_DIR}"
@@ -56,7 +57,7 @@ jobs:
         run: cargo test -p vs-core -p vs-evidence -p vs-transport -p vs-runner -p vs-cli -p demo-api --locked
 
       - name: Run vs-api integration, concurrency, and RLS tests sequentially
-        run: cargo test -p vs-api --locked -- --test-threads=1
+        run: cargo test -p vs-api --locked -- --test-threads=1 --nocapture
 
       - name: Validate committed rule contracts
         run: |

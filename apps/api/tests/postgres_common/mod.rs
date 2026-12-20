@@ -129,8 +129,9 @@ impl EphemeralPostgres {
         );
 
         let port = pick_free_port();
+        let sock_dir = root_dir.display().to_string().replace('\\', "/");
         let mut conf = format!(
-            "listen_addresses = '127.0.0.1'\nport = {port}\nmax_connections = 40\nlogging_collector = off\n"
+            "listen_addresses = '127.0.0.1'\nport = {port}\nunix_socket_directories = '{sock_dir}'\nmax_connections = 40\nlogging_collector = off\n"
         );
 
         let tls = if enable_tls {
@@ -541,6 +542,13 @@ pub fn generate_tls_certs(root_dir: &Path, data_dir: &Path, san_ext: &str) -> Tl
             ext_file.to_str().unwrap_or_default(),
         ],
     );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&srv_key, fs::Permissions::from_mode(0o600))
+            .unwrap_or_else(|e| panic!("chmod 0600 server.key failed: {e}"));
+    }
 
     TlsTestMaterial {
         ca_cert,

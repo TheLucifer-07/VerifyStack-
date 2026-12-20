@@ -1,0 +1,28 @@
+{
+  "name": "verifystack-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "lint": "eslint src --max-warnings 0"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5",
+    "@fontsource-variable/plus-jakarta-sans": "^5",
+    "framer-motion": "^12",
+    "lucide-react": "^0.577",
+    "react": "^19",
+    "react-dom": "^19",
+    "react-router-dom": "^7"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
+    "@vitejs/plugin-react": "^5",
+    "eslint": "^9",
+    "eslint-plugin-react": "^7",
+    "globals": "^16",
+    "vite": "^7"
+  }
+}

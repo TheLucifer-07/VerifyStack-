@@ -1,0 +1,27 @@
+.shell {
+  display: grid;
+  grid-template-columns: clamp(204px, 14.7vw, 246px) minmax(0, 1fr);
+  min-height: 100vh;
+}
+.small {
+  grid-template-columns: 80px minmax(0, 1fr);
+}
+@media (max-width: 768px) {
+  .shell {
+    display: block;
+  }
+  .shell > aside {
+    display: none;
+  }
+}
+@media (min-width: 769px) and (prefers-reduced-motion: no-preference) {
+  .shell {
+    transition: grid-template-columns 220ms var(--ease);
+  }
+  .shell > aside {
+    overflow-x: hidden;
+  }
+  .shell > aside nav a {
+    white-space: nowrap;
+  }
+}

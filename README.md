@@ -2,7 +2,23 @@
 
 **VerifyStack** is a continuous application authorization guarantee verification platform that turns explicit cross-tenant authorization contracts into deterministic, context-validated, release-bound verification evidence.
 
-> **Project status:** `W01`–`W05` (`W05.1`–`W05.4`) are implemented and validated against both **live Supabase PostgreSQL `17.12`** (Session Pooler `verify-full` TLS, custom least-privilege `vs_api_runtime` / `vs_migrator` roles, migrations `0001`–`0009`, `FORCE RLS`, and seed data applied) and isolated local PostgreSQL `18.6` (`pg_dump`/`pg_restore`, failover/concurrency stress). Pure verification core (`vs-core`), RFC 8785 rule canonicalization/hashing (`vs-evidence`), restricted local/hosted transport (`vs-transport`), `verifystack` local CLI, synthetic fixture oracle (`demo-api`), Cognito/CI/Runner auth (`vs-api` + `vs-runner`), and PostgreSQL persistence (`vs-api`, defaulting to Supabase with zero local-only fallback) are operational. Evidence export/signing (`W06`/`W11`), React dashboard (`W07`), CI gates (`W08`), and AWS RDS/IaC (`W09`) remain **pending**.
+> **Project status:** `W01`–`W05` (`W05.1`–`W05.4`) are implemented and validated against both **live Supabase PostgreSQL `17.12`** (Session Pooler `verify-full` TLS, custom least-privilege `vs_api_runtime` / `vs_migrator` roles, migrations `0001`–`0009`, `FORCE RLS`, and seed data applied) and isolated local PostgreSQL `18.6` (`pg_dump`/`pg_restore`, failover/concurrency stress). Pure verification core (`vs-core`), RFC 8785 rule canonicalization/hashing (`vs-evidence`), restricted local/hosted transport (`vs-transport`), `verifystack` local CLI, synthetic fixture oracle (`demo-api`), Cognito/CI/Runner auth (`vs-api` + `vs-runner`), and PostgreSQL persistence (`vs-api`, defaulting to Supabase with zero local-only fallback) are operational. Evidence export/signing (`W06`/`W11`), live dashboard integration (`W07`), CI gates (`W08`), and AWS RDS/IaC (`W09`) remain **pending**.
+
+## Explore the dashboard
+
+The React dashboard runs locally with synthetic data. You can inspect a failed verification, follow its five probes, compare release decisions and review sample evidence without starting the backend. **Sample results cannot authorize a release.**
+
+![VerifyStack sample dashboard showing verification history, a blocked release and four rules](docs/images/dashboard.png)
+
+With Node.js 22.12+ and npm, run these commands from the repository root.
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the URL printed by Vite, usually [localhost:5173](http://localhost:5173/). See the [dashboard guide](frontend/README.md) for a walkthrough, metric definitions and browser checks.
 
 ## Quick Local CLI Usage (`W02.4`)
 
@@ -39,17 +55,17 @@ VerifyStack v2.0 MVP targets **authorized synthetic staging environments only**,
 
 ## Documentation
 
-- Authoritative Specification: [docs/VerifyStack_SDE_v2.0.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/VerifyStack_SDE_v2.0.md)
-- Agent & Engineering Constraints: [AGENTS.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/AGENTS.md)
-- Architecture: [docs/ARCHITECTURE.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/ARCHITECTURE.md)
-- Development Setup: [docs/DEVELOPMENT.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/DEVELOPMENT.md)
-- Implementation Plan (`W01`–`W11`, `F01`–`F98`, `T01`–`T48`): [docs/IMPLEMENTATION_PLAN.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/IMPLEMENTATION_PLAN.md)
-- Threat Model: [docs/THREAT_MODEL.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/THREAT_MODEL.md)
-- Decision Log & Unresolved Questions: [docs/DECISION_LOG.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/DECISION_LOG.md)
-- Implementation Progress: [docs/PROGRESS.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/PROGRESS.md)
-- Contributing: [CONTRIBUTING.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/CONTRIBUTING.md)
-- Security Policy: [SECURITY.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/SECURITY.md)
+- Authoritative Specification: [docs/VerifyStack_SDE_v2.0.md](docs/VerifyStack_SDE_v2.0.md)
+- Agent & Engineering Constraints: [AGENTS.md](AGENTS.md)
+- Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- Development Setup: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+- Implementation Plan (`W01`–`W11`, `F01`–`F98`, `T01`–`T48`): [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
+- Threat Model: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)
+- Decision Log & Unresolved Questions: [docs/DECISION_LOG.md](docs/DECISION_LOG.md)
+- Implementation Progress: [docs/PROGRESS.md](docs/PROGRESS.md)
+- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Security Policy: [SECURITY.md](SECURITY.md)
 
 ## Licensing
 
-License selection is **pending founder approval** (see [docs/DECISION_LOG.md](file:///Users/animireddyhemachandu/Desktop/VerifyStack/docs/DECISION_LOG.md) and SDE Section 19.2). No software license has been applied yet.
+License selection is **pending founder approval** (see [docs/DECISION_LOG.md](docs/DECISION_LOG.md) and SDE Section 19.2). No software license has been applied yet.

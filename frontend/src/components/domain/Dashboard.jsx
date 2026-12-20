@@ -17,6 +17,20 @@ import { mock } from "../../lib/api";
 import { MetricValue } from "../ui/Motion";
 import { SecurityScene } from "./SecurityScene";
 
+function moveLight(event) {
+  if (
+    event.pointerType !== "mouse" ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    return;
+  const banner = event.currentTarget;
+  const bounds = banner.getBoundingClientRect();
+  banner.style.setProperty(
+    "--shine-x",
+    ((event.clientX - bounds.left) / bounds.width) * 100 + "%",
+  );
+}
+
 function Trend({ values, large = false, labels = [] }) {
   const [hover, setHover] = useState(null);
   const id = useId(),
@@ -40,9 +54,32 @@ function Trend({ values, large = false, labels = [] }) {
       className={large ? "plot" : "spark"}
       viewBox={large ? "-28 -28 474 198" : "-2 -3 98 38"}
       onPointerLeave={() => setHover(null)}
+      tabIndex={large ? 0 : undefined}
+      onBlur={() => setHover(null)}
+      onKeyDown={
+        large
+          ? (event) => {
+              const next = {
+                ArrowLeft: active - 1,
+                ArrowRight: active + 1,
+                Home: 0,
+                End: points.length - 1,
+              }[event.key];
+              if (typeof next !== "number") return;
+              event.preventDefault();
+              setHover(Math.max(0, Math.min(points.length - 1, next)));
+            }
+          : undefined
+      }
       aria-hidden={!large}
       aria-label={
-        large ? "Completed verifications per interval, UTC" : undefined
+        large
+          ? "Completed verifications per interval, UTC. Use left and right arrows. " +
+            labels[active] +
+            " UTC, " +
+            values[active] +
+            " runs"
+          : undefined
       }
     >
       <defs>
@@ -84,6 +121,27 @@ function Trend({ values, large = false, labels = [] }) {
           fill="currentColor"
           opacity="0"
         />
+      )}
+      {large && hover !== null && (
+        <g
+          className="chartGuide"
+          pointerEvents="none"
+          style={{ transform: "translateX(" + points[active][0] + "px)" }}
+        >
+          <path
+            d={"M0 0V" + h}
+            stroke="currentColor"
+            strokeDasharray="3 3"
+            opacity=".55"
+          />
+          <circle
+            key={active}
+            cy={points[active][1]}
+            r="10"
+            fill="currentColor"
+            opacity=".17"
+          />
+        </g>
       )}
       {large &&
         points.map(([x, y], i) => (
@@ -312,7 +370,7 @@ export function Dashboard({ rules, runs, release, result, action }) {
     .sort((a, b) => Date.parse(a.completed_at) - Date.parse(b.completed_at));
   return (
     <div className="dashboard">
-      <section className="welcome">
+      <section className="welcome" onPointerMove={moveLight}>
         <SecurityScene />
         <div>
           <span>{mock ? "Sample workspace" : "Workspace"}</span>

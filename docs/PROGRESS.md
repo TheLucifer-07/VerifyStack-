@@ -32,6 +32,8 @@ Status definitions:
 
 Commit `f489044` implements the sample interface for `W07.2` (`FR-07`, `NFR-12`). The relevant W07 failure scenarios are `F79`–`F88`. Lint, production build and the local browser suite passed for that frontend revision. The browser checks covered ten routes, keyboard navigation, responsive layouts and automated accessibility checks. Manual checks covered animated chart updates, final metric values and reduced motion.
 
+Follow-up commit `90c6264` adds keyboard chart navigation, pointer tracking, animated table sorting, sliding verdict filters, evidence preview transitions and clipboard feedback. The [interaction guide](../frontend/README.md#explore-the-interactions) lists controls and expected behavior. Targeted browser checks covered chart navigation, evidence selection, mobile drawer dismissal, row movement and verdict filtering. Clipboard checks simulated both successful and rejected writes.
+
 Live integration and the onboarding measurement (`NFR-08`) remain pending. These checks do not establish acceptance for `T32`, `T33` or `T47`.
 
 ## 2. Validation Check Ledger (Observed)

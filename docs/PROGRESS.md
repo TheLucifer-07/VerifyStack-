@@ -1,6 +1,6 @@
 # Implementation Progress — VerifyStack
 
-Last updated: 2026-12-18 (`W05.1`–`W05.4` — Implemented, Hardened, Independently Audited & Validated on Live Supabase PostgreSQL `17.12` & Local PostgreSQL `18.6`; `W09` RDS Deferred)
+Last updated 2026-12-20 for the W07.2 sample dashboard. The W05 validation record is unchanged.
 
 Status definitions:
 - **Implemented:** Code/functionality built and complete for its task scope.
@@ -25,7 +25,14 @@ Status definitions:
 | Control API (`apps/api`, `vs-api`) | **Implemented & Validated (`W04`–`W05`)** | Four-domain `AuthenticatedPrincipal`, Cognito JWT/JWKS, SHA-256 CI & runner auth, `sqlx 0.9.1` PostgreSQL `DbProfile::{Supabase, Local, Rds}` (`Supabase` default under `APP_ENV=local`, `verify-full`, `?sslmode=` downgrade rejection, `SecretDbUrl`, **no local-only no-DB fallback**), `PgTxContext` (`set_config(..., true)`), `PgAuthorizationBackend` + persistent revocation, `PgQueueService` (`MAX_QUEUED = 50`, `SKIP LOCKED` + `ClaimAttempt` contention retry, `execution_slots = 2`, `active_target_slots = 1`, `attempt_id` fencing, atomic `vs_core::evaluate` + `sha256_hex`), `vs_scheduler` `sweep_expired_runs`, `/readyz` real DB ping (`503` fail-closed), hosted + no-DB `exit 13` |
 | Database Schema, Migrations, ADRs & Guides (`database/`, `docker-compose.yml`, `docs/adr/`, `docs/database/`) | **Implemented & Validated Live (`Supabase 17.12` + `Local 18.6`)** | 6 least-privilege roles (`001_roles_and_extensions.sql`, `002_supabase_setup.sql`), 9 executable migrations (`0001`–`0009`, 25 `verifystack` tables incl. 23 `FORCE RLS` tables, composite `(project_id, id)` FKs, immutability/canary triggers, acyclic `FORCE RLS`, `queue_capacity`), `001_local_synthetic_seed.sql`; **applied & verified live on Supabase (`aws-0-eu-west-1.pooler.supabase.com:5432`, `vs_api_runtime` & `vs_migrator` pooler auth, RLS `0`->`1` rows, `anon`/`authenticated`/`service_role` revoked)** plus local `18.6` `pg_dump`/`pg_restore`; RDS deferred to `W09` |
 | Execution Runner (`apps/runner`, `vs-runner`) | **Implemented & Validated (`W04.1`, `W04.3`)** | `LocalSyntheticCredentialProvider`, `AwsSecretsManagerCredentialProvider` (`aws-sdk-secretsmanager` + `aws-config` validated via mocks), `RunCredentialBundle` -> `ExpectedIdentityPair` transport binding, mid-run rotation invalidation retaining P3 violation (`T46`), **zero `sqlx` dependencies verified** |
-| Remaining directories (`frontend/`, `tests/`, `infra/aws/`, `scripts/`, `.github/`) | **Scaffolded** | Pending `W06`–`W11` |
+| [Dashboard](../frontend/README.md) (`frontend/`) | **Implemented** for sample data | W07.2 routes, responsive themes, charts, evidence preview and reduced motion. Hosted integration pending. |
+| Remaining directories (`tests/`, `infra/aws/`, `scripts/`, `.github/`) | **Scaffolded** | Pending `W06`–`W11` |
+
+### Dashboard progress
+
+Commit `f489044` implements the sample interface for `W07.2` (`FR-07`, `NFR-12`). The relevant W07 failure scenarios are `F79`–`F88`. Lint, production build and the local browser suite passed for that frontend revision. The browser checks covered ten routes, keyboard navigation, responsive layouts and automated accessibility checks. Manual checks covered animated chart updates, final metric values and reduced motion.
+
+Live integration and the onboarding measurement (`NFR-08`) remain pending. These checks do not establish acceptance for `T32`, `T33` or `T47`.
 
 ## 2. Validation Check Ledger (Observed)
 
@@ -52,4 +59,4 @@ Status definitions:
 | `W03` | **Completed (W03 audit CONDITIONAL -> `UD-07`/`W08`/`W09`)** | **W03.1–W03.4 implemented & audited**: Centralized `ProbeTransport`, `TargetApproval` / `ApprovedTarget`, `DestinationPolicy` + `PolicyValidatingResolver`, `RunDeadline` + `CancellationToken`, `rustls` TLS checks, bounded streaming & pure `inspector.rs`; `ExecutionProfile::ControlledPilot` fails closed (`PolicyViolation::HostedProfileDisabled`); `92/92` workspace tests, `150,000` Proptest cases (`80,000` W03), `90.70%` line coverage (`90.41%` `vs-transport`), `0` unexplained surviving security mutants, `30/30` + `30/30` live release CLI repeats pass; `T14`–`T18`, `T23`, transport `T31` **Validated** (`W03` audit docs in `docs/audits/w03/*`). |
 | `W04` (`W04.1`–`W04.3`) | **Completed (W04 audit CONDITIONAL -> `DL-020` `W05` DB Persistence, `W08` `libFuzzer`, `W09` AWS IAM)** | Four-domain identity separation, Cognito JWT + bounded `rustls` JWKS, CSPRNG SHA-256 CI/runner auth, project RBAC + Axum routers (`vs-api`), local & AWS SM credential adapters + transport identity binding + rotation invalidation (`vs-runner`); `T05`, `T06`, `T19`–`T23`, `T31`, `T46` **Validated** (`docs/audits/w04/*`) |
 | `W05` (`W05.1`–`W05.4`) | **Completed (`Supabase 17.12` + `Local 18.6` Validated; `W09` RDS Deferred)** | PostgreSQL `verifystack` schema (`0001`–`0009`), separated roles, acyclic `FORCE RLS` (`set_config`), `DbProfile::{Supabase, Local, Rds}` (`Supabase` default, no local-only server fallback, `verify-full`, downgrade rejection), persistent auth/revocation, `queue_capacity` (`50`), `SKIP LOCKED` + global/target slots + `ClaimAttempt` retry, fencing, `vs_scheduler` sweeper, atomic `vs_core::evaluate` + `pg_dump`/`pg_restore`; **live Supabase pooler (`002_supabase_setup`, `0001`–`0009`, `001_local_synthetic_seed`, `vs_api_runtime`/`vs_migrator` login, RLS & `vs-api.exe` `exit 0`) verified** alongside local PG `18.6`; `T24`–`T31`, `T45`, `T46` **Validated** (`docs/audits/w05/*`) |
-| `W06`–`W11` | **Pending** | `T32`–`T44`, `T47`–`T48`: **NOT_RUN** (`W06` evidence export/freshness; `W07` React/CLI hosted UI; `W08` CI & Linux `libFuzzer`; `W09`–`W11` AWS RDS/VPC/IAM/KMS & `UD-07`) |
+| `W06`–`W11` remaining integration and acceptance | **Pending** | `T32`–`T44`, `T47`–`T48`: **NOT_RUN** (`W06` evidence export/freshness; `W07` React/CLI hosted UI; `W08` CI & Linux `libFuzzer`; `W09`–`W11` AWS RDS/VPC/IAM/KMS & `UD-07`) |
